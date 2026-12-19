@@ -1,3 +1,20 @@
+> **Looking for an open-source alternative to ChatGPT Skydive on Windows?**
+>
+> Skydive is impressive, but on Plus it is only 1 free hour a week until
+> January 2 — after that, it sits behind Pro. **openmuse-win (AlterEgo)**
+> was open-sourced about two months ago, before Skydive launched. It runs
+> on your own Windows PC, operates your local software, and switches
+> automatically between multiple free LLM APIs when one runs out of quota,
+> so there is no subscription and no weekly meter. Every tool call is
+> graded by risk: low-risk actions run, higher-risk ones pause for your
+> approval. Your data stays on your machine.
+>
+> Honest limits: Windows only, you bring your own free API keys, and this
+> is an early open-source project — not a polished consumer product, and
+> not affiliated with OpenAI. AGPL-3.0. Paper: Zenodo DOI
+> 10.5281/zenodo.23446166. Real recorded demos are in the evaluation
+> section below.
+
 # OpenMuse-Win
 
 <div align="center">
