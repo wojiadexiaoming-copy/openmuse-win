@@ -9,7 +9,7 @@
 1. MultiTabBrowserController:
    - Context 级别自动注入蓝紫流光遮罩与虚拟鼠标层；
    - 监听新标签页打开与切换事件，镜头与输入锁无缝续接；
-   - 基于 CDP Page.startScreencast + ffmpeg 管道的一镜到底连续录屏（跨 Tab 不中断，单一 MP4 输出）。
+   - 统一收敛接入 ScreenRecorder，进行物理全屏一镜到底连续录屏（不区分浏览器与桌面程序，单一 MP4 输出）。
 2. SmartZoomDirector:
    - 记录 AI 操作的关键坐标与时间戳（点击、输入、切标签）；
    - 生成 actions_meta.json 运镜元数据，驱动平滑推拉运镜（Pan & Zoom）。
@@ -20,14 +20,15 @@ import base64
 import json
 import logging
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import threading
 import time
-from pathlib import Path
 from typing import Any, Optional
 
 from .input_guard import INJECT_OVERLAY_JS
+from tools.recorder import ScreenRecorder, get_screen_recorder
 
 logger = logging.getLogger("alterego.browser.multitab_recorder")
 
@@ -72,7 +73,7 @@ class SmartZoomDirector:
 
 
 class MultiTabBrowserController:
-    """多标签页（Multi-Tab）自动追踪与一镜到底连续录屏控制器。"""
+    """多标签页（Multi-Tab）自动追踪与物理全屏一镜到底连续录屏控制器。"""
 
     def __init__(
         self,
@@ -80,16 +81,19 @@ class MultiTabBrowserController:
         output_mp4: str = "",
         fps: int = 25,
         director: Optional[SmartZoomDirector] = None,
+        recorder: Optional[ScreenRecorder] = None,
     ):
         self.context = context
         self.fps = fps
         self.output_mp4 = output_mp4 or self._default_video_path()
         self.director = director or SmartZoomDirector()
 
+        rec_dir = Path(self.output_mp4).parent
+        self.screen_recorder = recorder or get_screen_recorder(recordings_dir=rec_dir)
+
         self.active_page: Any = None
         self.mode = "AGENT_ACTIVE"
         self._recording = False
-        self._ffmpeg_proc: Optional[subprocess.Popen] = None
         self._current_cdp: Any = None
         self._lock = threading.Lock()
 
@@ -119,7 +123,7 @@ class MultiTabBrowserController:
     @staticmethod
     def _default_video_path() -> str:
         ts = int(time.time())
-        target_dir = Path("artifacts/videos")
+        target_dir = Path("recordings")
         target_dir.mkdir(parents=True, exist_ok=True)
         return str(target_dir / f"session_{ts}.mp4")
 
@@ -134,57 +138,29 @@ class MultiTabBrowserController:
         self.switch_to_tab(new_page)
 
     def start_recording(self, first_page: Any) -> bool:
-        """启动 ffmpeg 实时视频录制管道，并绑定首个标签页。"""
-        if not shutil.which("ffmpeg"):
-            logger.warning("[multitab] 系统未检测到 ffmpeg，跳过视频录制")
-            return False
-
+        """启动统一的物理全屏录像引擎，并挂载首个标签页遮罩。"""
         Path(self.output_mp4).parent.mkdir(parents=True, exist_ok=True)
-        try:
-            self._ffmpeg_proc = subprocess.Popen(
-                [
-                    "ffmpeg", "-y",
-                    "-f", "image2pipe",
-                    "-vcodec", "mjpeg",
-                    "-r", str(self.fps),
-                    "-i", "-",
-                    "-c:v", "libx264",
-                    "-preset", "ultrafast",
-                    "-pix_fmt", "yuv420p",
-                    self.output_mp4,
-                ],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            self._recording = True
-            logger.info(f"[multitab] 跨 Tab 连续录屏管道已启动: {self.output_mp4}")
-            self.switch_to_tab(first_page)
-            return True
-        except Exception as e:
-            logger.warning(f"[multitab] 启动录屏失败: {e}")
-            self._recording = False
-            return False
+        base_name = Path(self.output_mp4).stem
+        actual_path = self.screen_recorder.start(base_name)
+        if actual_path:
+            self.output_mp4 = actual_path
+        self._recording = self.screen_recorder.is_recording
+        self.switch_to_tab(first_page)
+        logger.info(f"[multitab] 物理全屏连续录屏已启动: {self.output_mp4} (后端: {self.screen_recorder._backend})")
+        return self._recording
 
     def switch_to_tab(self, target_page: Any):
         """将焦点与画面流切换至指定标签页。"""
         if not target_page:
             return
         with self._lock:
-            # 1. 停止旧 Tab 的 Screencast
-            if self._current_cdp:
-                try:
-                    self._current_cdp.send("Page.stopScreencast")
-                except Exception:
-                    pass
-
             self.active_page = target_page
             try:
                 target_page.bring_to_front()
             except Exception:
                 pass
 
-            # 2. 建立新 Tab 的 CDP 会话并同步遮罩与输入锁
+            # 建立新 Tab 的 CDP 会话并同步遮罩与输入锁
             try:
                 cdp = self.context.new_cdp_session(target_page)
                 self._current_cdp = cdp
@@ -198,34 +174,8 @@ class MultiTabBrowserController:
             except Exception:
                 pass
 
-            # 3. 开启新 Tab 的 Screencast 灌入 ffmpeg 管道
-            if self._recording and cdp is not None:
-                try:
-                    cdp.on("Page.screencastFrame", lambda params: self._on_frame(cdp, params))
-                    cdp.send("Page.startScreencast", {
-                        "format": "jpeg",
-                        "quality": 85,
-                        "maxWidth": 1920,
-                        "maxHeight": 1080,
-                        "everyNthFrame": 1,
-                    })
-                except Exception as e:
-                    logger.debug(f"[multitab] 启动 Tab screencast 失败: {e}")
-
-    def _on_frame(self, cdp: Any, params: dict):
-        """收到画面帧写入 ffmpeg 管道并确认下一帧。"""
-        if not self._recording or not self._ffmpeg_proc or not self._ffmpeg_proc.stdin:
-            return
-        try:
-            frame_bytes = base64.b64decode(params["data"])
-            self._ffmpeg_proc.stdin.write(frame_bytes)
-            self._ffmpeg_proc.stdin.flush()
-            cdp.send("Page.screencastFrameAck", {"sessionId": params["sessionId"]})
-        except Exception:
-            pass
-
     def stop_recording(self) -> Optional[str]:
-        """停止录屏并保存成品视频与运镜元数据。"""
+        """停止物理全屏录制，输出标准 MP4 视频与智能运镜元数据 actions_meta.json。"""
         with self._lock:
             self._recording = False
             if self._current_cdp:
@@ -235,19 +185,15 @@ class MultiTabBrowserController:
                     pass
                 self._current_cdp = None
 
-            if self._ffmpeg_proc:
-                try:
-                    if self._ffmpeg_proc.stdin:
-                        self._ffmpeg_proc.stdin.close()
-                    self._ffmpeg_proc.wait(timeout=8)
-                except Exception:
-                    try:
-                        self._ffmpeg_proc.kill()
-                    except Exception:
-                        pass
-                self._ffmpeg_proc = None
+            actual_path = self.screen_recorder.stop()
+            if actual_path:
+                self.output_mp4 = actual_path
 
         meta_path = Path(self.output_mp4).with_suffix(".meta.json")
-        self.director.save_meta(meta_path)
-        logger.info(f"[multitab] 录屏结束，产物: {self.output_mp4} (元数据: {meta_path})")
+        try:
+            self.director.save_meta(meta_path)
+        except Exception:
+            pass
+
+        logger.info(f"[multitab] 全屏录屏结束，产物落盘: {self.output_mp4} (元数据: {meta_path})")
         return self.output_mp4 if os.path.exists(self.output_mp4) else None

@@ -7,6 +7,7 @@ M2 实现核心逻辑。UI 卡片渲染在 ui/（H5 原型已有样式）。
 from __future__ import annotations
 
 import hashlib
+import logging
 import json
 import threading
 import time
@@ -14,6 +15,9 @@ import uuid
 from dataclasses import dataclass, field
 
 from .risk import classify_tool_risk
+
+
+logger = logging.getLogger("alterego.approval")
 
 
 class ApprovalPendingInterrupt(Exception):
@@ -220,6 +224,12 @@ class ApprovalCard:
     # §36.12 分布式乐观锁：多端（Web/手机）同时操作同一张卡时，
     # 提交必须携带 version_id；若版本已变，提交失效并提示"已被其他端处理"
     version_id: int = 0
+    # 微信免键鼠审批：卡片必须记住"推给了谁、属于哪个会话"，
+    # 否则回执无法绑定发送者，也无法把决议同步回正确的会话。
+    target_user: str = ""
+    session_id: str = ""
+    # 会话/永久授权的作用域键（文件写入按目标路径，其余按完整参数）
+    scope_key: str = ""
 
     @property
     def risk_level(self) -> str:
@@ -228,6 +238,10 @@ class ApprovalCard:
     @property
     def requested_at(self) -> float:
         return self.created_at
+
+    @property
+    def expires_at(self) -> float:
+        return (self.created_at + self.timeout_sec) * 1000
 
     def consume(self) -> bool:
         """尝试消费此卡：pending→consumed 成功返回 True，已消费返回 False。"""
@@ -258,21 +272,172 @@ class ApprovalManager:
             "(wkey TEXT PRIMARY KEY, action TEXT, added_ts REAL)")
         self.timeout_sec = timeout_sec
         self.settings = settings  # Settings（§37）：常驻策略先行
+        # L0~L3 风险层级策略，优先读取 settings.risk_policies
+        self.risk_policies = dict(getattr(settings, "risk_policies", {
+            "L0_L1": "allow",
+            "L2": "session",
+            "L3": "session",
+        }))
         # 待用户决策的卡：approval_id -> {"event": Event, "decision": bool|None}
         self._pending: dict[str, dict] = {}
-        # 会话许可：wkey -> True（本任务内同类免批）
+        # 会话许可：wkey -> True（本任务内工具+参数完全一致才免批）
         self._session_ok: set[str] = set()
+
+    def get_risk_policy(self, tier: str) -> str:
+        """获取 L0_L1, L2, L3 的权限策略（allow / session / ask_each / deny）。"""
+        t = "L0_L1" if tier in ("L0", "L1", "L0_L1") else tier
+        if self.settings is not None and hasattr(self.settings, "risk_policies"):
+            return self.settings.risk_policies.get(t, "session")
+        if hasattr(self, "risk_policies") and isinstance(self.risk_policies, dict):
+            return self.risk_policies.get(t, "session")
+        return "allow" if t == "L0_L1" else "session"
+
+    def set_risk_policy(self, tier: str, value: str):
+        t = "L0_L1" if tier in ("L0", "L1", "L0_L1") else tier
+        self.risk_policies[t] = value
+        if self.settings is not None and hasattr(self.settings, "set_risk_policy"):
+            self.settings.set_risk_policy(t, value)
 
     # ---------- 风险定级 ----------
 
     def classify(self, tool: str, args: dict) -> str:
         return classify_tool_risk(tool, args)
 
+    @staticmethod
+    def _canonicalize_obj(obj):
+        """EDGE-05: 递归规范化对象键序与集合，确保任意深度嵌套字典在不同键序下哈希绝对一致。"""
+        if isinstance(obj, dict):
+            return {k: ApprovalManager._canonicalize_obj(v) for k, v in sorted(obj.items(), key=lambda item: str(item[0]))}
+        elif isinstance(obj, (list, tuple)):
+            return [ApprovalManager._canonicalize_obj(x) for x in obj]
+        elif isinstance(obj, set):
+            return sorted([ApprovalManager._canonicalize_obj(x) for x in obj], key=lambda x: str(x))
+        return obj
+
     def _wkey(self, tool: str, args: dict) -> str:
+        clean = self._canonicalize_obj(args) if isinstance(args, (dict, list, tuple, set)) else args
         sig = hashlib.sha256(
-            json.dumps(args, sort_keys=True, ensure_ascii=False).encode()
+            json.dumps(clean, sort_keys=True, ensure_ascii=False, default=str).encode()
         ).hexdigest()[:16]
         return f"{tool}:{sig}"
+
+    @staticmethod
+    def _is_workspace_path(path: str) -> bool:
+        if not path or not isinstance(path, str):
+            return False
+        try:
+            from tools.file_tools import WORKSPACE
+            from pathlib import Path
+            p = Path(path.strip())
+            resolved = (WORKSPACE / p).resolve() if not p.is_absolute() else p.resolve()
+            return resolved == WORKSPACE or WORKSPACE in resolved.parents
+        except Exception:
+            return False
+
+    @staticmethod
+    def _normalized_path(path: str) -> str:
+        try:
+            from tools.file_tools import WORKSPACE
+            return str((WORKSPACE / path).resolve()).replace("\\", "/").lower()
+        except Exception:
+            return str(path).replace("\\", "/").lower()
+
+    def _scope_key(self, tool: str, args: dict) -> str:
+        """会话/永久授权的作用域键。
+
+        遵循 museAI 后果导向分级：
+        1. 工作区内文件写入/修改：归一为 file_modify:workspace，授权一次本会话同类免批；
+           工作区外路径或无法解析路径按文件路径严格授权。
+        2. 工作区内 Python 脚本执行：归一为 shell_exec:python_workspace，授权一次本会话同类免批；
+           工作区外脚本按具体脚本路径授权。
+        3. 危险破坏性命令（rm、del、rmdir、rd、format、git push、drop、truncate 等）：
+           绝不走工作区聚合，保持单条精确哈希独立审核。
+        4. 网络下载（curl/wget 等）：按域名归一。
+        """
+        if tool in ("file_write", "file_edit") and isinstance(args, dict):
+            p = args.get("path")
+            if isinstance(p, str) and p.strip():
+                if self._is_workspace_path(p.strip()):
+                    return "file_modify:workspace"
+                normalized = self._normalized_path(p.strip())
+                sig = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+                # Unified file_modify prefix allows file_write always approval to cover file_edit on the same file
+                return f"file_modify:path:{sig}"
+        if tool == "shell_exec" and isinstance(args, dict):
+            cmd = str(args.get("command") or "").strip()
+            try:
+                import re
+                import shlex
+                cmd_lower = cmd.lower()
+                dangerous_tokens = (
+                    "rm ", "del ", "rmdir ", "rd ", "format ", "git push",
+                    "drop ", "truncate ", "pip install", "pip uninstall",
+                )
+                if any(bad in cmd_lower for bad in dangerous_tokens):
+                    return self._wkey(tool, args)
+
+                parts = shlex.split(cmd, posix=False) if cmd else []
+                if parts:
+                    launcher = parts[0].strip('"').casefold().removesuffix(".exe")
+                    # 1. 运行 Python 脚本 / 测试：若在工作区内，归一到 shell_exec:python_workspace
+                    if launcher in {"python", "python3", "py"}:
+                        script_part = next((p.strip('"') for p in parts[1:] if p.strip('"').casefold().endswith(".py") and not p.startswith("-")), None)
+                        if script_part:
+                            if self._is_workspace_path(script_part):
+                                return "shell_exec:python_workspace"
+                            script_path = self._normalized_path(script_part)
+                            sig = hashlib.sha256(script_path.encode("utf-8")).hexdigest()[:16]
+                            return f"shell_exec:python_script:{sig}"
+
+                        # 针对 python -m 模块运行：仅放行工作区自动化测试模块（pytest、unittest）
+                        # 严禁将 pip、venv、http.server 等环境修改/服务模块放行至工作区免批
+                        for i, p in enumerate(parts[1:], start=1):
+                            clean_p = p.strip('"').casefold()
+                            if clean_p == "-m" and i + 1 < len(parts):
+                                mod = parts[i + 1].strip('"').casefold()
+                                if mod in {"pytest", "unittest"}:
+                                    return "shell_exec:python_workspace"
+                                break
+                            if clean_p in {"pytest", "unittest"}:
+                                return "shell_exec:python_workspace"
+
+                    if launcher in {"pytest", "unittest"}:
+                        return "shell_exec:python_workspace"
+                    # 2. 网络下载命令（curl/wget/iwr 等）：按目标域名归一，避免重试命令换参数或换标志位反复弹窗
+                    if launcher in {"curl", "wget"} or any(k in cmd_lower for k in ("invoke-webrequest", "iwr", "start-bitstransfer", "downloadfile")):
+                        m = re.search(r"https?://([^/\s\"']+)", cmd)
+                        if m:
+                            domain = m.group(1).lower()
+                            sig = hashlib.sha256(domain.encode("utf-8")).hexdigest()[:16]
+                            return f"shell_exec:download_domain:{sig}"
+            except Exception:
+                pass
+        return self._wkey(tool, args)
+
+    @staticmethod
+    def _extract_target(tool: str, args: dict) -> str:
+        """从参数中提取目标程序或域名。"""
+        if not isinstance(args, dict):
+            return ""
+        app = args.get("app") or args.get("process") or args.get("target") or args.get("name")
+        if app and isinstance(app, str):
+            app_clean = app.strip()
+            if app_clean.startswith("app:"):
+                return app_clean
+            if not app_clean.startswith(("http://", "https://", "/", "\\")):
+                return f"app:{app_clean}"
+        url = args.get("url") or args.get("domain")
+        if url and isinstance(url, str):
+            url_clean = url.strip()
+            if url_clean.startswith("domain:"):
+                return url_clean
+            from urllib.parse import urlsplit
+            try:
+                domain = urlsplit(url_clean).netloc or url_clean
+                return f"domain:{domain}"
+            except Exception:
+                return f"domain:{url_clean}"
+        return ""
 
     # ---------- 主入口 ----------
 
@@ -284,35 +449,90 @@ class ApprovalManager:
         为 None 时（无 UI/测试）L2/L3 直接拒绝（Fail Closed）。
         prov_level：指令来源等级（§27.5），L2 来源的 L2 操作强制升 L3。
         """
-        # Explicit denial remains authoritative. Routine L1 actions need no card,
-        # including installations with a persisted legacy "ask" policy.
-        policy = self.settings.get(tool) if self.settings is not None else "ask"
+        # 常驻策略与目标覆盖先行（B3-01）
+        target = self._extract_target(tool, args)
+        policy = None
+        is_explicit = False
+
+        if self.settings is not None:
+            # 1. 检查是否存在按目标程序/域名的显式覆盖（B3-01）
+            overrides = getattr(self.settings, "overrides", {})
+            if target and isinstance(overrides, dict):
+                candidates = [target]
+                if ":" in target:
+                    candidates.append(target.split(":", 1)[1])
+                else:
+                    candidates.extend([f"app:{target}", f"domain:{target}"])
+                for cand in candidates:
+                    if cand in overrides and tool in overrides[cand]:
+                        policy = overrides[cand][tool]
+                        is_explicit = True
+                        break
+
+            # 2. 检查能力级全局策略
+            if policy is None:
+                try:
+                    policy = self.settings.get(tool, target=target)
+                except TypeError:
+                    policy = self.settings.get(tool)
+                defaults = getattr(self.settings, "DEFAULTS", {})
+                custom_policy = getattr(self.settings, "policy", {})
+                if tool in custom_policy and custom_policy[tool] == "ask" and defaults.get(tool) != "ask":
+                    is_explicit = True
+
         if policy == "deny":
             self._record_denied(tool, args)
             return False
+
         risk = self.classify(tool, args)
-        if risk == "L1" or (policy == "allow" and risk != "L3"):
-            return True
         if prov_level == 2 and risk == "L2":
             risk = "L3"  # §27.5：低信任域来源的敏感操作升级
-        if risk == "L1":
+
+        tier_key = "L0_L1" if risk == "L1" else risk
+        tier_policy = self.get_risk_policy(tier_key)
+
+        # 1. 风险层级拦截：若用户设定禁止该级别，直接拒绝
+        if tier_policy == "deny":
+            self._record_denied(tool, args)
+            return False
+
+        # 2. 风险层级自动放行：若用户设定始终允许且无显式目标 ask 覆盖，直接放行
+        if not is_explicit and tier_policy == "allow":
+            return True
+
+        # 策略优先级与短路逻辑：
+        # - 显式配置的 ask（目标覆盖或非默认设定）：绝不被 L1 短路，强制弹卡询问
+        # - 显式 allow：若非 L3 则放行
+        # - 其它情况（包含旧版本全局默认 ask 或纯测试）：常规 L1 无需弹卡
+        if is_explicit and policy == "ask":
+            pass
+        elif policy == "allow" and risk != "L3":
+            return True
+        elif risk == "L1":
             return True
         wkey = self._wkey(tool, args)
-        with self._lock:
-            if (risk != "L3" and self._in_whitelist(wkey)) or wkey in self._session_ok:
-                return True
+        scope_key = self._scope_key(tool, args)
+
+        # 3. 会话免批缓存：非每次必问模式下，命中会话许可或白名单直接放行
+        if tier_policy != "ask_each":
+            with self._lock:
+                if ((risk != "L3" and self._in_whitelist(scope_key))
+                        or wkey in self._session_ok or scope_key in self._session_ok):
+                    return True
         if on_ask is None:
             return False  # 无人可问 → Fail Closed
 
-        # §36.9：5 分钟内同工具+同风险的卡合并（L3 永不合并）
-        host = self._find_batch_host(tool, risk) if risk != "L3" else None
+        # §36.9：5 分钟内同一目标/同类操作 + 同风险的卡合并；
+        # 移除对 L3 的硬性排除，允许相同目标/同类工作区的 L3 操作在 5 分钟内合并共用一张卡，专治重试刷屏
+        host = self._find_batch_host(tool, risk, scope_key)
         if host is not None:
             approved, scope = self._wait_on_host(host)
             # 并入的卡单独记一行（ID 加后缀，不与宿主卡主键冲突）
             merged = ApprovalCard(
                 approval_id=host["card"].approval_id + f"#m{wkey[:8]}",
-                action=tool, detail=host["card"].detail, risk=risk)
-            self._record(merged, approved, scope, wkey)
+                action=tool, detail=host["card"].detail, risk=risk,
+                scope_key=scope_key)
+            self._record(merged, approved, scope, scope_key)
             return approved
 
         # 预先拦截绝对危险违规模式，直接拒绝，避免给用户弹出注定失败的无谓骚扰弹窗
@@ -323,19 +543,28 @@ class ApprovalManager:
                 return False
 
         action_cn, summary_cn, detail_cn, intent_cn = humanize_approval(tool, args)
+        from vault.manager import Vault
+        raw_detail = json.dumps(args, ensure_ascii=False)[:500]
         card = ApprovalCard(
-            approval_id=f"ap-{uuid.uuid4().hex[:10]}",
-            action=tool, detail=json.dumps(args, ensure_ascii=False)[:500],
-            risk=risk, action_cn=action_cn, summary_cn=summary_cn,
-            detail_cn=detail_cn, intent_cn=intent_cn, timeout_sec=self.timeout_sec)
+            approval_id=f"ap-{uuid.uuid4().hex}",
+            action=tool, detail=Vault.scrub_text(raw_detail),
+            risk=risk, action_cn=action_cn,
+            summary_cn=Vault.scrub_text(summary_cn),
+            detail_cn=Vault.scrub_text(detail_cn),
+            intent_cn=Vault.scrub_text(intent_cn),
+            timeout_sec=self.timeout_sec, scope_key=scope_key)
         with self._lock:
+            if card.approval_id in self._pending:
+                logger.error("审批 ID 冲突，拒绝覆盖: %s", card.approval_id)
+                return False
             self._pending[card.approval_id] = {
                 "card": card, "event": threading.Event(),
                 "decision": None, "scope": "once",
             }
         try:
             approved, scope = on_ask(card)
-        except Exception:  # noqa: BLE001 —— UI 异常按拒绝处理
+        except Exception as e:  # noqa: BLE001 —— UI 异常按拒绝处理
+            logger.error("审批等待异常 card=%s: %s", card.approval_id, e, exc_info=True)
             approved, scope = False, "once"
         with self._lock:
             p = self._pending.pop(card.approval_id, None)
@@ -343,7 +572,7 @@ class ApprovalManager:
                 p["decision"] = approved
                 p["scope"] = scope
                 p["event"].set()
-        self._record(card, approved, scope, wkey)
+        self._record(card, approved, scope, scope_key)
         return approved
 
     def check_async(self, tool: str, args: dict, prov_level: int = 0) -> bool:
@@ -357,31 +586,82 @@ class ApprovalManager:
         自然语言隐式审批（§36.10）：用户在聊天框直接说"发吧"/"行"/"按这个来"
         时，主循环将其路由为对挂起卡的批准，无需点击审批卡按钮。
         """
-        policy = self.settings.get(tool) if self.settings is not None else "ask"
+        target = self._extract_target(tool, args)
+        policy = None
+        is_explicit = False
+
+        if self.settings is not None:
+            overrides = getattr(self.settings, "overrides", {})
+            if target and isinstance(overrides, dict):
+                candidates = [target]
+                if ":" in target:
+                    candidates.append(target.split(":", 1)[1])
+                else:
+                    candidates.extend([f"app:{target}", f"domain:{target}"])
+                for cand in candidates:
+                    if cand in overrides and tool in overrides[cand]:
+                        policy = overrides[cand][tool]
+                        is_explicit = True
+                        break
+
+            if policy is None:
+                try:
+                    policy = self.settings.get(tool, target=target)
+                except TypeError:
+                    policy = self.settings.get(tool)
+                defaults = getattr(self.settings, "DEFAULTS", {})
+                custom_policy = getattr(self.settings, "policy", {})
+                if tool in custom_policy and custom_policy[tool] == "ask" and defaults.get(tool) != "ask":
+                    is_explicit = True
+
         if policy == "deny":
             self._record_denied(tool, args)
             return False
         risk = self.classify(tool, args)
-        if risk == "L1" or (policy == "allow" and risk != "L3"):
-            return True
         if prov_level == 2 and risk == "L2":
             risk = "L3"
-        if risk == "L1":
+        tier_key = "L0_L1" if risk == "L1" else risk
+        tier_policy = self.get_risk_policy(tier_key)
+
+        # 1. 风险层级拦截：若用户设定禁止该级别，直接拒绝
+        if tier_policy == "deny":
+            self._record_denied(tool, args)
+            return False
+
+        # 2. 风险层级自动放行：若用户设定始终允许且无显式目标 ask 覆盖，直接放行
+        if not is_explicit and tier_policy == "allow":
+            return True
+        if is_explicit and policy == "ask":
+            pass
+        elif policy == "allow" and risk != "L3":
+            return True
+        elif risk == "L1":
             return True
 
         # 需要审批：创建卡片并抛出中断，不阻塞
         wkey = self._wkey(tool, args)
-        with self._lock:
-            if wkey in self._session_ok:
-                return True
+        scope_key = self._scope_key(tool, args)
+        if tier_policy != "ask_each":
+            with self._lock:
+                if ((risk != "L3" and self._in_whitelist(scope_key))
+                        or wkey in self._session_ok or scope_key in self._session_ok):
+                    return True
 
         action_cn, summary_cn, detail_cn, intent_cn = humanize_approval(tool, args)
+        from vault.manager import Vault
+        raw_detail = json.dumps(args, ensure_ascii=False)[:500]
         card = ApprovalCard(
-            approval_id=f"ap-{uuid.uuid4().hex[:10]}",
-            action=tool, detail=json.dumps(args, ensure_ascii=False)[:500],
-            risk=risk, action_cn=action_cn, summary_cn=summary_cn,
-            detail_cn=detail_cn, intent_cn=intent_cn, timeout_sec=self.timeout_sec)
+            approval_id=f"ap-{uuid.uuid4().hex}",
+            action=tool, detail=Vault.scrub_text(raw_detail),
+            risk=risk, action_cn=action_cn,
+            summary_cn=Vault.scrub_text(summary_cn),
+            detail_cn=Vault.scrub_text(detail_cn),
+            intent_cn=Vault.scrub_text(intent_cn),
+            timeout_sec=self.timeout_sec, scope_key=scope_key)
         with self._lock:
+            if card.approval_id in self._pending:
+                logger.error("审批 ID 冲突，拒绝覆盖: %s", card.approval_id)
+                return False
             self._pending[card.approval_id] = {
                 "card": card, "event": threading.Event(),
                 "decision": None, "scope": "once",
@@ -398,12 +678,13 @@ class ApprovalManager:
             card.approval_id, tool, risk)
         raise ApprovalPendingInterrupt(card.approval_id, tool, safe_args)
 
-    def _find_batch_host(self, tool: str, risk: str) -> dict | None:
-        """找 5 分钟内同工具+同风险的在途卡。"""
+    def _find_batch_host(self, tool: str, risk: str, scope_key: str) -> dict | None:
+        """找 5 分钟内同一目标 + 同风险的在途卡。"""
         with self._lock:
             for p in self._pending.values():
                 c = p["card"]
                 if (c.action == tool and c.risk == risk
+                        and getattr(c, "scope_key", "") == scope_key
                         and time.time() - c.created_at < 300
                         and p["decision"] is None):
                     return p
@@ -417,7 +698,7 @@ class ApprovalManager:
             s = host.get("scope", "once")
         return (bool(d), s)
 
-    def _record(self, card: ApprovalCard, approved: bool, scope: str, wkey: str):
+    def _record(self, card: ApprovalCard, approved: bool, scope: str, scope_key: str):
         # 用户已批准 L3 放开 always（2026-10-15），但危险操作永不给 always
         try:
             from .risk import _DANGEROUS_TOOLS
@@ -433,18 +714,19 @@ class ApprovalManager:
             if approved and scope == "always":
                 self.db.execute(
                     "INSERT OR REPLACE INTO whitelist VALUES (?,?,?)",
-                    (wkey, card.action, time.time()))
+                    (scope_key, card.action, time.time()))
             if approved and scope == "session":
-                self._session_ok.add(wkey)
+                self._session_ok.add(scope_key)
             self.db.commit()
 
     def _record_denied(self, tool: str, args: dict):
         """常驻策略 deny 的记录（审计用，不弹卡）。"""
         detail_str = json.dumps(args, ensure_ascii=False) if isinstance(args, dict) else str(args)
+        deny_id = f"deny-{time.time_ns()}-{uuid.uuid4().hex[:8]}"
         with self._lock:
             self.db.execute(
                 "INSERT INTO approvals (id, action, risk, decision, scope, ts, detail) VALUES (?,?,?,?,?,?,?)",
-                (f"deny-{time.time_ns()}", tool, self.classify(tool, args),
+                (deny_id, tool, self.classify(tool, args),
                  "rejected", "policy", time.time(), detail_str))
             self.db.commit()
 

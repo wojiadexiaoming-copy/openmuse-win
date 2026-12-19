@@ -14,8 +14,8 @@ import time
 UIA_TIMEOUT_SECONDS = 8.0
 MAX_CONTROLS = 200
 MAX_SEARCH_CONTROLS = 500
-MAX_SCAN_SECONDS = 5.0
-MAX_DEPTH = 24
+MAX_SCAN_SECONDS = 2.5
+MAX_DEPTH = 10
 MAX_WINDOWS = 256
 MAX_VALUE_CHARS = 16384
 UIA_IS_READ_ONLY_ATTRIBUTE = 40015
@@ -61,8 +61,14 @@ class _NativeUIA:
     def __init__(self):
         import ctypes
         from ctypes import wintypes
-        from pywinauto.uia_defines import IUIA, get_elem_interface
-        from pywinauto.uia_element_info import UIAElementInfo
+        import warnings
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", message=r"Apply externally defined coinit_flags:.*",
+                category=UserWarning,
+            )
+            from pywinauto.uia_defines import IUIA, get_elem_interface
+            from pywinauto.uia_element_info import UIAElementInfo
 
         self.ctypes = ctypes
         self.wintypes = wintypes
@@ -287,6 +293,7 @@ def _control_record(info) -> dict:
         "control_ref": _reference(info),
         "name": "" if password else str(info.name or "")[:256],
         "control_type": str(info.control_type or ""),
+        "class_name": str(getattr(element, "CurrentClassName", "") or ""),
         "rect": _rectangle(info.rectangle),
         "enabled": bool(element.CurrentIsEnabled),
         "focusable": bool(element.CurrentIsKeyboardFocusable),
@@ -449,9 +456,33 @@ def _read_focus(backend, hwnd: int | None = None) -> dict:
             if focus["caret_rect"] is None:
                 focus["caret_rect"] = caret
 
+    # Web/Electron 容器自适应焦点：在 Chromium/Electron 等富文本或自绘输入框中，
+    # 具有键盘焦点且属于 Chromium/CEF 渲染窗口类名且非只读时，视作可编辑输入区域以支持剪贴板自适应注入
+    is_explicit_readonly = False
+    if value_pattern is not None:
+        try:
+            is_explicit_readonly = bool(value_pattern.CurrentIsReadOnly)
+        except Exception:
+            pass
+
+    cls_name = control.get("class_name") or str(getattr(focused.element, "CurrentClassName", "") or "")
+    win_cls = str(window_data.get("class_name", "") or "")
+    is_web_editable = bool(
+        control.get("has_keyboard_focus")
+        and not control.get("is_read_only")
+        and not control.get("is_password")
+        and not is_explicit_readonly
+        and control.get("control_type") in {"Document", "Edit", "ComboBox"}
+        and (cls_name in {"RenderWidgetHostHWND", "Chrome_RenderWidgetHostHWND"}
+             or win_cls in {"Chrome_WidgetWin_1", "Electron_WidgetWin_1"})
+    )
+    if is_web_editable:
+        evidence.append("web_container_keyboard_focus")
+
     focus["editable"] = bool(control["enabled"] and (
         writable_value or text_pattern is not None or writable_text is not None
-        or "native_caret_within_focused_control" in evidence))
+        or "native_caret_within_focused_control" in evidence
+        or is_web_editable))
     if not control["is_password"]:
         if value_pattern is not None:
             try:
@@ -556,7 +587,7 @@ def _execute(operation: str, arguments: dict) -> dict:
                 return _failure("control_ambiguous" if matches else "control_not_found",
                                 window=window_data)
             control = _control_record(matches[0])
-            if not control["enabled"] or not control["focusable"]:
+            if not control["enabled"] or not (control["focusable"] or control["editable"]):
                 return _failure("control_not_focusable", window=window_data)
             backend.set_focus(matches[0])
             for attempt in range(3):

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 import pytest
 
-from ui.window_layout import get_work_area, get_split_layout
+from ui.window_layout import get_work_area, get_split_layout, dock_to_right
 from tools.browser.worker import BrowserWorker
 
 
@@ -116,4 +116,20 @@ def test_browser_worker_split_screen_initialization(monkeypatch, tmp_path):
     assert "窗口分屏已就绪 (70%)" in worker._layout_note()
 
     worker._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def test_dock_to_right():
+    fake_win = MagicMock()
+    fake_win.restore = MagicMock()
+    fake_win.move = MagicMock()
+    fake_win.resize = MagicMock()
+
+    ui_geo = dock_to_right(fake_win, browser_ratio=0.80)
+    assert isinstance(ui_geo, dict)
+    assert "x" in ui_geo and "y" in ui_geo and "width" in ui_geo and "height" in ui_geo
+    assert ui_geo["width"] > 0
+    assert ui_geo["height"] > 0
+    assert fake_win.move.called
+    assert fake_win.resize.called
+
 

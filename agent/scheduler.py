@@ -16,6 +16,7 @@ class JobSpec:
     brief: str                       # 任务书（Agent run 的输入）
     trigger_args: dict               # {"run_date": ...} | {"seconds": ...} | {"hour":.., "minute":..}
     coalesce: bool = True            # 错过任务合并（spec §10）
+    misfire_grace_time: int | None = None  # 错过时间容忍度：None 表示开机必定补跑错过任务
 
 
 # 模块级注册表：APScheduler 持久化 jobstore 要求 job 函数可序列化，
@@ -23,10 +24,10 @@ class JobSpec:
 _FIRE_REGISTRY: dict[str, "Scheduler"] = {}
 
 
-def _fire_job(sched_id: str, job_id: str):
+def _fire_job(sched_id: str, job_id: str, brief: str = ""):
     sched = _FIRE_REGISTRY.get(sched_id)
     if sched is not None:
-        sched._fire(job_id)
+        sched._fire(job_id, brief)
 
 
 class Scheduler:
@@ -48,7 +49,11 @@ class Scheduler:
         self._sched.start()
 
     def shutdown(self):
-        self._sched.shutdown(wait=False)
+        try:
+            if getattr(self._sched, "running", False):
+                self._sched.shutdown(wait=False)
+        except Exception:
+            pass
 
     def add(self, spec: JobSpec):
         from apscheduler.triggers.date import DateTrigger
@@ -70,19 +75,34 @@ class Scheduler:
         else:
             raise ValueError(f"未知任务类型: {spec.kind}")
         self._specs[spec.job_id] = spec
+        # 对于个人电脑关机错过的 cron 任务（如凌晨 2:00 的夜间深度记忆蒸馏与技能评审），
+        # 默认 misfire_grace_time 设为 None（无时限丢弃），在次日开机启动后由 APScheduler 自动静默补跑（合并为单次）
+        misfire = getattr(spec, "misfire_grace_time", None)
+        if misfire is None and spec.kind == "cron":
+            misfire = None
+        elif misfire is None:
+            misfire = 3600
+
         self._sched.add_job(_fire_job, trigger=trigger, id=spec.job_id,
-                            args=(self._sched_id, spec.job_id),
+                            args=(self._sched_id, spec.job_id, spec.brief),
                             coalesce=spec.coalesce,
                             replace_existing=True,
-                            misfire_grace_time=3600)
+                            misfire_grace_time=misfire)
 
-    def _fire(self, job_id: str):
+    def _fire(self, job_id: str, brief: str = ""):
         spec = self._specs.get(job_id)
-        if spec and self.on_fire:
-            try:
-                self.on_fire(job_id, spec.brief)
-            except Exception as e:  # noqa: BLE001 —— Job 出错必通知（§10.4）
-                self._notify(f"[定时任务出错] {job_id}: {e}", urgent=True)
+        task_brief = (spec.brief if spec else "") or brief
+        if not task_brief:
+            self._notify(f"[定时任务出错] {job_id}: 任务书丢失，无法执行", urgent=True)
+            return
+        if not self.on_fire:
+            self._notify(f"[定时任务出错] {job_id}: 未接执行入口，任务书未执行",
+                         urgent=True)
+            return
+        try:
+            self.on_fire(job_id, task_brief)
+        except Exception as e:  # noqa: BLE001 —— Job 出错必通知（§10.4）
+            self._notify(f"[定时任务出错] {job_id}: {e}", urgent=True)
 
     def _notify(self, text: str, urgent: bool = False):
         # [M3 完成] 接 Windows 通知（spec §31.4）/ UI 推送。

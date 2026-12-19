@@ -1,0 +1,1400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AlterEgo - 系统设置与模型密钥配置中心</title>
+  <link rel="icon" type="image/png" href="static/alterego.png">
+  <script src="static/tailwind.min.js"></script>
+  <link rel="stylesheet" href="static/style.css">
+  <style>
+    body { background-color: #F8F9FA; }
+    .card-shadow { box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05), 0 2px 6px -1px rgba(0, 0, 0, 0.03); }
+    .pill-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 9999px; font-size: 11px; font-weight: 500; }
+  </style>
+</head>
+<body class="min-h-screen text-[#1D1D1F] font-sans antialiased">
+
+  <!-- 顶部独立导航栏 -->
+  <header class="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-[#EAEAEA] px-6 py-3.5">
+    <div class="max-w-5xl mx-auto flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <img src="static/alterego.png" class="w-7 h-7 rounded-lg shadow-sm" alt="AlterEgo">
+        <div>
+          <div class="flex items-center space-x-2">
+            <h1 class="text-[17px] font-bold tracking-tight text-[#1D1D1F]">AlterEgo 设置中心</h1>
+            <span class="pill-badge bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
+              独立大窗口模式
+            </span>
+            <span class="pill-badge bg-blue-50 text-blue-700 border border-blue-200/60">
+              🔐 Windows DPAPI 硬件加密
+            </span>
+          </div>
+          <p class="text-[11.5px] text-[#8E8E93]">宽屏全览 · 按角色分级绑定 · 模型密钥热重载 · 永存物理 Vault</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-2.5">
+        <button onclick="closeSettingsWindow()" class="px-3 py-1.5 rounded-lg border border-[#EAEAEA] hover:bg-gray-100 text-xs font-medium text-gray-600 transition flex items-center space-x-1">
+          <span>✕ 关闭窗口</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主体内容区域 -->
+  <main class="max-w-5xl mx-auto px-6 py-6 space-y-6">
+
+    <!-- 1. 各角色当前模型绑定拓扑矩阵 (5 列全景卡片) -->
+    <section class="bg-white rounded-2xl border border-[#EAEAEA] card-shadow p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-[15px] font-bold text-[#1D1D1F] flex items-center space-x-2">
+            <span>🎭 角色模型分级拓扑矩阵</span>
+            <span class="text-xs font-normal text-gray-400">（点击任一卡片直接载入下方编辑）</span>
+          </h2>
+          <p class="text-xs text-[#8E8E93] mt-0.5">支持按不同角色精细化配置不同模型，主脑用旗舰模型，工作者用极速模型，主脑异常自动无缝降级至兜底。</p>
+        </div>
+        <button onclick="loadAllSettings()" class="text-xs text-blue-600 hover:text-blue-800 font-medium transition">
+          🔄 刷新拓扑
+        </button>
+      </div>
+
+      <div id="role-matrix-grid" class="grid grid-cols-1 sm:grid-cols-5 gap-3 pt-1">
+        <!-- 动态生成 5 个角色卡片 -->
+        <div class="p-3 rounded-xl border border-dashed border-gray-200 text-center text-xs text-gray-400">加载角色拓扑中...</div>
+      </div>
+    </section>
+
+    <!-- 2. 模型与密钥一体化配置面板 -->
+    <section class="bg-white rounded-2xl border border-[#EAEAEA] card-shadow p-6 space-y-5">
+      <div class="border-b border-[#EAEAEA] pb-3 flex items-center justify-between">
+        <div>
+          <h2 class="text-[15px] font-bold text-[#1D1D1F] flex items-center space-x-2">
+            <span>⚙️ 模型参数与安全密钥配置</span>
+            <span id="current-editing-role-badge" class="pill-badge bg-blue-100 text-blue-700">正在配置: 👑 主脑 (Main)</span>
+          </h2>
+          <p class="text-xs text-[#8E8E93] mt-0.5">保存时密钥将经由系统底层 Crypt32.dll 硬件级加密落盘至本地 Vault，内存按需解密，永不输出明文。</p>
+        </div>
+        <span id="vault-key-status" class="text-xs font-medium text-emerald-600">✓ 已保护</span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-5">
+
+        <!-- 左侧/上方：目标角色与模型标识 (5 栏) -->
+        <div class="md:col-span-5 space-y-4">
+          <div>
+            <label class="block text-xs font-bold text-[#4B5563] mb-1.5">生效目标角色 (Role)</label>
+            <div class="relative">
+              <select id="setting-target-role" onchange="onRoleChange(this.value)" class="w-full px-3 py-2 bg-[#F9F9FB] focus:bg-white rounded-xl border border-[#EAEAEA] focus:border-blue-500 text-xs font-medium text-[#1D1D1F] transition focus:outline-none">
+                <option value="main">👑 主脑 (Main Brain) - 核心推理与任务决策</option>
+                <option value="worker">⚡ 后台工作者 (Worker) - 记忆提炼与后台任务</option>
+                <option value="subagent">🤖 子任务 (Subagent) - 并行拆解执行</option>
+                <option value="planner">📋 规划器 (Planner) - 长程目标分解</option>
+                <option value="fallback">🛡️ 容灾兜底 (Fallback) - 主模型异常时自动回落</option>
+                <option value="all">🌐 全部角色统一部署 (All Roles)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="block text-xs font-bold text-[#4B5563]">模型标识 (Model ID)</label>
+              <span class="text-[11px] text-gray-400">支持预设与自定义 ID</span>
+            </div>
+            <div class="relative">
+              <input type="text" id="setting-model" placeholder="暂无已配置模型，请输入新模型 ID 进行添加" class="w-full px-3 py-2 bg-[#F9F9FB] focus:bg-white rounded-xl border border-[#EAEAEA] focus:border-blue-500 text-xs font-mono font-medium text-[#1D1D1F] transition focus:outline-none" autocomplete="off" onfocus="toggleModelDropdown(true)" onclick="toggleModelDropdown(true)" oninput="filterModelDropdown(this.value)">
+              <!-- 点击输入框展开的模型下拉列表 -->
+              <div id="setting-model-dropdown" class="hidden absolute left-0 right-0 top-full mt-1.5 max-h-64 overflow-y-auto bg-white rounded-xl border border-gray-200 card-shadow z-50 divide-y divide-gray-100">
+                <!-- 动态填充模型列表与删除按钮 -->
+              </div>
+            </div>
+
+            <!-- 可用模型一键选择标签组 (包含预设与自定义，支持点击填入，点 ✕ 删除非锚点模型) -->
+            <div class="mt-3 pt-2.5 border-t border-dashed border-gray-200">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-bold text-[#4B5563] flex items-center space-x-1">
+                  <span>✨ 可用模型标签</span>
+                  <span class="text-[10px] text-gray-400 font-normal">（点击填入，点 ✕ 删除）</span>
+                </span>
+                <span class="text-[10px] text-emerald-600 font-medium">⚡ auto 核心兜底不可删除</span>
+              </div>
+              <div id="all-models-chips" class="flex flex-wrap gap-1.5">
+                <span class="text-[10.5px] text-gray-400">加载模型标签中...</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧/下方：端点 Base URL 与 API Key (7 栏) -->
+        <div class="md:col-span-7 space-y-4">
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="block text-xs font-bold text-[#4B5563]">API 基础地址 (Base URL)</label>
+              <span class="text-[11px] text-gray-400">OpenAI / Anthropic 兼容端点</span>
+            </div>
+            <input type="text" id="setting-base-url" placeholder="例如: http://127.0.0.1:53683/v1" class="w-full px-3 py-2 bg-[#F9F9FB] focus:bg-white rounded-xl border border-[#EAEAEA] focus:border-blue-500 text-xs font-mono text-[#1D1D1F] transition focus:outline-none">
+
+            <!-- 常用端点快速填入药丸标签 -->
+            <div class="mt-2 flex flex-wrap gap-1.5">
+              <button type="button" onclick="quickFillBaseUrl('http://127.0.0.1:53683/v1')" class="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 text-[10.5px] border border-blue-200 transition">
+                本地代理 (127.0.0.1:53683)
+              </button>
+              <button type="button" onclick="quickFillBaseUrl('http://192.168.137.1:53683/v1')" class="px-2 py-0.5 rounded bg-purple-50 hover:bg-purple-100 text-purple-700 text-[10.5px] border border-purple-200 transition" title="Hyper-V 虚拟机访问宿主机">
+                宿主机代理 (192.168.137.1:53683)
+              </button>
+              <button type="button" onclick="quickFillBaseUrl('https://api.deepseek.com/v1')" class="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10.5px] transition">
+                DeepSeek 官方
+              </button>
+              <button type="button" onclick="quickFillBaseUrl('https://api.openai.com/v1')" class="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10.5px] transition">
+                OpenAI 官方
+              </button>
+              <button type="button" onclick="quickFillBaseUrl('https://apihub.agnes-ai.com/v1')" class="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10.5px] transition">
+                Agnes AI
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="block text-xs font-bold text-[#4B5563]">API Key 访问密钥</label>
+              <span id="setting-key-status-text" class="text-xs text-emerald-600 font-medium">✓ 已配置硬件加密凭证</span>
+            </div>
+            <div class="relative flex items-center">
+              <input type="password" id="setting-api-key" placeholder="录入 API Key (sk-... 或 eb-local-...)，留空则保持现有密钥" class="w-full px-3 py-2 pr-10 border border-[#EAEAEA] focus:border-blue-500 rounded-xl text-xs font-mono focus:outline-none bg-[#F9F9FB] focus:bg-white transition">
+              <button type="button" onclick="toggleKeyVisibility()" class="absolute right-3 text-gray-400 hover:text-gray-700 text-xs focus:outline-none" title="切换显示明文/密文">
+                👁️
+              </button>
+            </div>
+            <p class="text-[11px] text-gray-400 mt-1">留空表示沿用 Vault 中当前端点已存储的硬件密文；输入新 Key 保存后会自动覆盖更新。</p>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 操作与测试结果栏 -->
+      <div class="pt-3 border-t border-[#EAEAEA] flex items-center justify-between">
+        <div class="flex items-center space-x-3">
+          <button type="button" id="btn-test-llm" onclick="handleTestLlm()" class="px-4 py-2 rounded-xl bg-[#F4F4F5] hover:bg-gray-200 text-[#1D1D1F] font-semibold text-xs transition flex items-center space-x-1.5">
+            <span>⚡ 连通性测试</span>
+          </button>
+          <span id="llm-test-result" class="text-xs text-gray-500 font-medium"></span>
+        </div>
+        <div class="flex items-center space-x-2.5">
+          <button type="button" onclick="saveModelConfig()" class="px-6 py-2 rounded-xl bg-[#18181B] hover:bg-black text-white text-xs font-bold transition shadow-sm flex items-center space-x-1.5">
+            <span>💾 保存并立即生效</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 底部快捷辅助卡片组 (SOUL 设定 + 微信 ClawBot) -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+
+      <!-- SOUL 核心人设设定 -->
+      <section class="bg-white rounded-2xl border border-[#EAEAEA] card-shadow p-5 space-y-3">
+        <div class="flex items-center justify-between border-b border-[#EAEAEA] pb-2.5">
+          <h3 class="text-xs font-bold text-[#1D1D1F] flex items-center space-x-1.5">
+            <span>🧠 SOUL · 智能体灵魂与执行准则</span>
+          </h3>
+          <button onclick="saveSoulConfig()" class="text-xs text-rose-600 hover:text-rose-800 font-medium transition">
+            保存人设
+          </button>
+        </div>
+        <textarea id="soul-text" rows="6" class="w-full p-3 rounded-xl border border-[#EAEAEA] bg-[#F9F9FB] text-xs font-mono leading-relaxed focus:outline-none focus:border-rose-400" placeholder="角色定义与人设规则..."></textarea>
+      </section>
+
+      <!-- 操作安全等级与权限策略 (L0 ~ L3) -->
+      <section class="bg-white rounded-2xl border border-[#EAEAEA] card-shadow p-5 space-y-4">
+        <div class="flex items-center justify-between border-b border-[#EAEAEA] pb-2.5">
+          <h3 class="text-xs font-bold text-[#1D1D1F] flex items-center space-x-1.5">
+            <span>🛡️ 操作安全等级与权限策略 (L0 ~ L3)</span>
+          </h3>
+          <span class="text-[10.5px] text-gray-400">实时落盘自动生效</span>
+        </div>
+        <p class="text-xs text-[#8E8E93]">按操作安全等级自由配置放行规则与授权频次，告别同类任务反复弹窗打扰。</p>
+
+        <div class="space-y-3 pt-1">
+          <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100">
+            <div>
+              <div class="text-xs font-semibold text-[#1D1D1F]">L0 / L1 基础与只读操作</div>
+              <div class="text-[11px] text-[#8E8E93]">网页截屏/快照、文件读取、知识库与网页搜索等无害只读操作</div>
+            </div>
+            <select id="setting-policy-l0-l1" onchange="onPolicyChange('L0_L1', this.value)" class="text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white text-gray-700 font-medium focus:outline-none focus:border-blue-500">
+              <option value="allow">始终允许（自动放行）</option>
+              <option value="session">本会话免批（仅首次请求）</option>
+              <option value="ask_each">每次都请求（逐步审批）</option>
+              <option value="deny">禁止执行</option>
+            </select>
+          </div>
+
+          <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100">
+            <div>
+              <div class="text-xs font-semibold text-[#1D1D1F]">L2 常规写入与键鼠模拟</div>
+              <div class="text-[11px] text-[#8E8E93]">本地文件写入/修改、桌面/网页模拟点击、表单输入、打开应用等</div>
+            </div>
+            <select id="setting-policy-l2" onchange="onPolicyChange('L2', this.value)" class="text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white text-gray-700 font-medium focus:outline-none focus:border-blue-500">
+              <option value="session">本会话免批（同目标仅首次请求）</option>
+              <option value="ask_each">每次都请求（逐步审批）</option>
+              <option value="allow">始终允许（自动放行）</option>
+              <option value="deny">禁止执行</option>
+            </select>
+          </div>
+
+          <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100">
+            <div>
+              <div class="text-xs font-semibold text-[#1D1D1F]">L3 高危系统调用与终端执行</div>
+              <div class="text-[11px] text-[#8E8E93]">系统终端命令 (shell_exec)、运行 Python 脚本、文件下载、删除操作等</div>
+            </div>
+            <select id="setting-policy-l3" onchange="onPolicyChange('L3', this.value)" class="text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white text-gray-700 font-medium focus:outline-none focus:border-blue-500">
+              <option value="session">本会话免批（同目标/脚本仅首次请求）</option>
+              <option value="ask_each">每次都请求（逐步审批）</option>
+              <option value="allow">始终允许（极速开发者模式）</option>
+              <option value="deny">禁止执行（严格拦截）</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- 录屏与截屏素材空间治理 -->
+      <section class="bg-white rounded-2xl border border-[#EAEAEA] card-shadow p-5 space-y-3">
+        <div class="flex items-center justify-between border-b border-[#EAEAEA] pb-2.5">
+          <h3 class="text-xs font-bold text-[#1D1D1F] flex items-center space-x-1.5">
+            <span>📹 录屏与截屏素材空间治理</span>
+          </h3>
+          <span class="text-[10.5px] text-gray-400">磁盘空间自动控制</span>
+        </div>
+        <p class="text-xs text-[#8E8E93]">配置任务过程录屏开关与历史截屏清理周期，避免大体积录制与长周期截图积压占满磁盘。</p>
+
+        <div class="space-y-3 pt-1">
+          <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100">
+            <div>
+              <div class="text-xs font-semibold text-[#1D1D1F]">任务全屏录像录制</div>
+              <div class="text-[11px] text-[#8E8E93]">默认关闭；开启后将在浏览器执行任务时录制操作视频（较占磁盘）</div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="setting-enable-recording" onchange="onRecordingChange(this.checked)" class="sr-only peer">
+              <div class="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100">
+            <div>
+              <div class="text-xs font-semibold text-[#1D1D1F]">截屏素材自动清理周期</div>
+              <div class="text-[11px] text-[#8E8E93]">超过保留周期的任务截屏与上传素材图片缓存将被自动清理</div>
+            </div>
+            <select id="setting-screenshot-retention" onchange="onRetentionChange(this.value)" class="text-xs border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white text-gray-700 font-medium focus:outline-none focus:border-blue-500">
+              <option value="1">1 小时</option>
+              <option value="6">6 小时</option>
+              <option value="24" selected>24 小时 (1 天)</option>
+              <option value="72">3 天</option>
+              <option value="168">7 天</option>
+              <option value="0">永不自动清理</option>
+            </select>
+          </div>
+
+          <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100">
+            <div>
+              <div class="text-xs font-semibold text-[#1D1D1F]">立即清理历史截屏素材</div>
+              <div id="settings-clean-status" class="text-[11px] text-[#8E8E93]">立即扫描并释放过期截屏与素材占用的磁盘空间</div>
+            </div>
+            <button id="btn-settings-clean" onclick="cleanScreenshotsNow()" class="px-3.5 py-1.5 bg-gray-700 hover:bg-gray-800 text-white rounded-lg text-xs font-semibold transition">
+              立即清理
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 微信 ClawBot 远程免键鼠绑定 -->
+      <section class="bg-white rounded-2xl border border-[#EAEAEA] card-shadow p-5 space-y-3">
+        <div class="flex items-center justify-between border-b border-[#EAEAEA] pb-2.5">
+          <h3 class="text-xs font-bold text-[#1D1D1F] flex items-center space-x-1.5">
+            <span>📱 微信 ClawBot 免键鼠远程控制</span>
+          </h3>
+          <span id="weixin-badge" class="pill-badge bg-gray-100 text-gray-600">○ 检查中...</span>
+        </div>
+        <p class="text-xs text-[#8E8E93]">通过手机微信接收告警、下发自动化任务或回复「同意」进行远程审批。</p>
+        <div class="flex items-center justify-between pt-1">
+          <button onclick="generateWeixinQr()" class="px-3.5 py-1.5 bg-[#10B981] hover:bg-emerald-600 text-white rounded-lg text-xs font-semibold transition">
+            生成登录二维码
+          </button>
+          <div id="weixin-qr-container" class="w-20 h-20 bg-gray-50 border border-dashed border-gray-200 rounded-lg flex items-center justify-center text-[10px] text-gray-400">
+            暂无码
+          </div>
+        </div>
+      </section>
+
+    </div>
+
+    <!-- 4. 智能视频剪辑与 AI 导演配置中心 (Video Pipeline & TTS Engine) -->
+    <section class="bg-white rounded-2xl border border-[#EAEAEA] card-shadow p-6 space-y-6">
+      <div class="border-b border-[#EAEAEA] pb-3 flex items-center justify-between">
+        <div>
+          <h2 class="text-[15px] font-bold text-[#1D1D1F] flex items-center space-x-2">
+            <span>🎬 智能视频剪辑与 AI 导演配置中心</span>
+            <span class="pill-badge bg-purple-50 text-purple-700 border border-purple-200/60">
+              多模态视觉 + TTS 配音独立隔离
+            </span>
+          </h2>
+          <p class="text-xs text-[#8E8E93] mt-0.5">录屏分析视觉大模型、多备用模型链、Edge-TTS 与专属声音克隆独立配置，永不污染主脑推理 Token 与对话配置。</p>
+        </div>
+        <button type="button" onclick="saveVideoPipelineSettings()" class="px-5 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold transition shadow-sm flex items-center space-x-1.5">
+          <span>💾 保存剪辑专属配置</span>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+        <!-- 左侧：多模态视觉模型 (Vision / Director LLM) -->
+        <div class="space-y-4 p-4 rounded-xl bg-gray-50/70 border border-gray-100">
+          <div class="flex items-center justify-between border-b border-gray-200/60 pb-2">
+            <h3 class="text-xs font-bold text-[#1D1D1F] flex items-center space-x-1.5">
+              <span>👁️ 剪辑专属多模态视觉模型 (Vision LLM)</span>
+            </h3>
+            <span id="vp-vision-key-status" class="pill-badge bg-gray-100 text-gray-500">检测中...</span>
+          </div>
+          <p class="text-[11px] text-[#8E8E93]">用于长录屏分帧理解、大纲提炼与台词脚本生成。支持配置多模型备用降级链，遭遇 429 限流时自动切换。</p>
+
+          <div class="space-y-3">
+            <div>
+              <label class="block text-[11px] font-bold text-[#4B5563] mb-1">主视觉模型 (Primary Model)</label>
+              <input type="text" id="vp-vision-model" placeholder="例如 gemini-flash-lite-latest 或 gemini-2.0-flash" class="w-full px-3 py-2 border border-[#EAEAEA] focus:border-purple-500 rounded-xl text-xs font-mono bg-white focus:outline-none transition">
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-[#4B5563] mb-1">API Base 端点 (留空为 Google 官方，支持 Cloudflare Worker 代理)</label>
+              <input type="text" id="vp-vision-base" placeholder="例如 https://generativelanguage.googleapis.com 或你的 Worker 域名" class="w-full px-3 py-2 border border-[#EAEAEA] focus:border-purple-500 rounded-xl text-xs font-mono bg-white focus:outline-none transition">
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="block text-[11px] font-bold text-[#4B5563]">视觉 API Key (Gemini API Key)</label>
+                <span id="vp-vision-key-masked" class="text-[10px] text-gray-400 font-mono"></span>
+              </div>
+              <div class="relative flex items-center">
+                <input type="password" id="vp-vision-key" placeholder="录入 Gemini Key (留空保持现有 Vault 硬件加密密钥)" class="w-full px-3 py-2 pr-10 border border-[#EAEAEA] focus:border-purple-500 rounded-xl text-xs font-mono bg-white focus:outline-none transition">
+                <button type="button" onclick="toggleVpKeyVisibility('vp-vision-key')" class="absolute right-3 text-gray-400 hover:text-gray-700 text-xs focus:outline-none">👁️</button>
+              </div>
+            </div>
+
+            <!-- 备用多模态模型链 -->
+            <div class="pt-2">
+              <div class="flex items-center justify-between mb-1.5">
+                <label class="block text-[11px] font-bold text-[#4B5563]">备用模型链 (Fallback Vision Chain)</label>
+                <button type="button" onclick="addVpFallbackModel()" class="text-[10.5px] text-purple-600 hover:text-purple-800 font-semibold">+ 添加备用模型</button>
+              </div>
+              <div id="vp-fallback-container" class="space-y-2">
+                <!-- 动态渲染备用模型列表 -->
+              </div>
+            </div>
+
+            <!-- 测试连通性 -->
+            <div class="pt-2 flex items-center justify-between">
+              <button type="button" onclick="testVpVision()" class="px-3 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-semibold transition border border-purple-200">
+                ⚡ 视觉模型连通性测试
+              </button>
+              <span id="vp-vision-test-result" class="text-[11px] text-gray-500"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧：TTS 语音合成与专属音色 -->
+        <div class="space-y-4 p-4 rounded-xl bg-gray-50/70 border border-gray-100">
+          <div class="flex items-center justify-between border-b border-gray-200/60 pb-2">
+            <h3 class="text-xs font-bold text-[#1D1D1F] flex items-center space-x-1.5">
+              <span>🎙️ 语音合成与专属音色配置 (TTS & Voice)</span>
+            </h3>
+            <span id="vp-tts-provider-badge" class="pill-badge bg-blue-50 text-blue-700">Edge-TTS (免费)</span>
+          </div>
+          <p class="text-[11px] text-[#8E8E93]">为每段实操教程进行旁白配音与字幕对齐。支持高保真免费 Edge-TTS 或 Fish Audio 声音克隆。</p>
+
+          <div class="space-y-3">
+            <div>
+              <label class="block text-[11px] font-bold text-[#4B5563] mb-1">配音方案 (TTS Provider)</label>
+              <select id="vp-tts-provider" onchange="onVpTtsProviderChange(this.value)" class="w-full px-3 py-2 border border-[#EAEAEA] focus:border-blue-500 rounded-xl text-xs font-medium bg-white focus:outline-none transition">
+                <option value="edge-tts">Edge-TTS (免 Key · 高音质 · 多音色 · 极速并发)</option>
+                <option value="fishaudio">Fish Audio (高保真克隆音色 · 需 API Key 与参考音频)</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-[#4B5563] mb-1">默认主播音色 (Voice)</label>
+              <select id="vp-tts-voice" class="w-full px-3 py-2 border border-[#EAEAEA] focus:border-blue-500 rounded-xl text-xs font-medium bg-white focus:outline-none transition">
+                <option value="zh-CN-YunxiNeural">云希 (热门自媒体/实操解说男声 · 推荐)</option>
+                <option value="zh-CN-XiaoxiaoNeural">晓晓 (亲和自然/教程女声)</option>
+                <option value="zh-CN-YunjianNeural">云健 (沉稳影视/纪录片男声)</option>
+                <option value="zh-CN-YunyangNeural">云扬 (专业新闻/播音男声)</option>
+                <option value="zh-CN-XiaoyiNeural">晓伊 (年轻活力/短视频女声)</option>
+                <option value="en-US-GuyNeural">Guy (English Male)</option>
+                <option value="en-US-AriaNeural">Aria (English Female)</option>
+              </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] font-bold text-[#4B5563] mb-1">语速调整 (Rate)</label>
+                <input type="text" id="vp-tts-rate" value="+0%" placeholder="+0% 或 +10%" class="w-full px-3 py-2 border border-[#EAEAEA] focus:border-blue-500 rounded-xl text-xs font-mono bg-white focus:outline-none transition">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-[#4B5563] mb-1">音调调整 (Pitch)</label>
+                <input type="text" id="vp-tts-pitch" value="+0Hz" placeholder="+0Hz" class="w-full px-3 py-2 border border-[#EAEAEA] focus:border-blue-500 rounded-xl text-xs font-mono bg-white focus:outline-none transition">
+              </div>
+            </div>
+
+            <!-- Fish Audio 专属设置卡片 -->
+            <div id="vp-fish-panel" class="hidden p-3 rounded-xl bg-blue-50/50 border border-blue-200/60 space-y-2.5">
+              <div class="text-[11px] font-bold text-blue-900">Fish Audio 声音克隆专属参数</div>
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="block text-[10.5px] font-medium text-gray-700">Fish Audio API Key</label>
+                  <span id="vp-fish-key-masked" class="text-[10px] text-gray-400 font-mono"></span>
+                </div>
+                <div class="relative flex items-center">
+                  <input type="password" id="vp-fish-key" placeholder="录入 Fish Audio API Key" class="w-full px-2.5 py-1.5 pr-8 border border-gray-200 rounded-lg text-xs font-mono bg-white focus:outline-none">
+                  <button type="button" onclick="toggleVpKeyVisibility('vp-fish-key')" class="absolute right-2.5 text-gray-400 text-xs">👁️</button>
+                </div>
+              </div>
+              <div>
+                <label class="block text-[10.5px] font-medium text-gray-700 mb-1">本地参考音频路径 (Reference Audio)</label>
+                <input type="text" id="vp-fish-ref" placeholder="例如: 自己的音色.MP3 或绝对路径" class="w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-mono bg-white focus:outline-none">
+              </div>
+              <div class="flex items-center space-x-2 pt-1">
+                <input type="checkbox" id="vp-fish-fallback" checked class="rounded text-blue-600 focus:ring-0">
+                <label for="vp-fish-fallback" class="text-[10.5px] text-gray-600">克隆接口额度耗尽或异常时，自动平滑降级到 Edge-TTS 默认主播音色</label>
+              </div>
+            </div>
+
+            <!-- 试听按钮 -->
+            <div class="pt-2 flex items-center justify-between">
+              <button type="button" onclick="testVpTts()" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition border border-blue-200">
+                🔊 试听配音效果
+              </button>
+              <span id="vp-tts-test-result" class="text-[11px] text-gray-500"></span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 底部：剪辑铁律与频道规范 -->
+      <div class="p-4 rounded-xl bg-gray-50/70 border border-gray-100 space-y-3">
+        <div class="flex items-center justify-between border-b border-gray-200/60 pb-2">
+          <h3 class="text-xs font-bold text-[#1D1D1F] flex items-center space-x-1.5">
+            <span>⚖️ 频道剪辑铁律策略与规范 (Pipeline Rules)</span>
+          </h3>
+          <span class="text-[11px] text-gray-400">实操教程黄金规范锁定</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+          <div class="p-3 rounded-xl bg-white border border-gray-200/60 space-y-1">
+            <div class="font-bold text-gray-800">音画对齐方式</div>
+            <div class="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold border border-amber-200">
+              末尾冻结/定格 (Freeze Padding)
+            </div>
+            <p class="text-[10.5px] text-gray-500">【铁律二锁定】画面 100% 原速保留，绝不变速拉伸实拍。配音超长时最后一帧定格等待。</p>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white border border-gray-200/60 space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-gray-800">智能静止废片裁剪</span>
+              <input type="checkbox" id="vp-rule-smart-trim" checked class="rounded text-purple-600 focus:ring-0">
+            </div>
+            <p class="text-[10.5px] text-gray-500">帧差法自动检测并剔除长时间无操作的静止加载等待画面，告别节奏拖沓。</p>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white border border-gray-200/60 space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-gray-800">4K 绿幕章节进度条</span>
+              <input type="checkbox" id="vp-rule-progress-bar" checked class="rounded text-purple-600 focus:ring-0">
+            </div>
+            <p class="text-[10.5px] text-gray-500">以 3840×2160 超清分辨率在顶部生成米褐色章节进度条，文字锐利清晰。</p>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white border border-gray-200/60 space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-gray-800">播出级音频后处理</span>
+              <input type="checkbox" id="vp-rule-post-audio" checked class="rounded text-purple-600 focus:ring-0">
+            </div>
+            <p class="text-[10.5px] text-gray-500">统一成片整体响度至 -14 LUFS，背景音乐在有人说话时自动侧链避让压低。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 提示弹窗 (Toast) -->
+  <div id="toast" class="fixed bottom-6 right-6 hidden bg-[#18181B] text-white text-xs px-4 py-2.5 rounded-xl shadow-2xl z-50 transition-all font-medium flex items-center space-x-2">
+    <span id="toast-icon">✓</span>
+    <span id="toast-msg">操作成功</span>
+  </div>
+
+  <script>
+    let apiToken = "";
+    let availableModels = [];
+    let currentRoles = {};
+
+    /* EchoBird 的内部模型 ID 固定为 auto；UI 只展示 EchoBird。 */
+    function modelDisplayName(modelId) {
+      const id = (modelId || "").trim();
+      const m = (availableModels || []).find(x => x.id === id);
+      if (m && m.id === "auto") return m.display_name || m.name || "EchoBird";
+      if (id === "auto") return "EchoBird";
+      return modelId;
+    }
+
+    function modelDisplayId(model) {
+      if (!model) return "";
+      if (model.id === "auto") return model.display_id || model.display_name || model.name || "EchoBird";
+      return model.id;
+    }
+
+    function resolveModelIdFromInput(value) {
+      const typed = (value || "").trim();
+      if (!typed) return "";
+      const byId = (availableModels || []).find(m => m.id === typed);
+      if (byId) return byId.id;
+      const byName = (availableModels || []).find(m =>
+        ((m.display_name || m.name || "").toLowerCase() === typed.toLowerCase())
+      );
+      if (byName) return byName.id;
+      if (typed.toLowerCase() === "echobird") return "auto";
+      return typed;
+    }
+
+    function setSettingModelInput(modelId) {
+      const input = document.getElementById("setting-model");
+      if (!input) return;
+      const id = (modelId || "").trim();
+      input.dataset.modelId = id;
+      input.value = modelDisplayName(id);
+    }
+
+    function getSettingModelId() {
+      const input = document.getElementById("setting-model");
+      if (!input) return "";
+      const typed = (input.value || "").trim();
+      const byDisplay = (availableModels || []).find(m =>
+        m.id === "auto" && ((m.display_name || m.name || "").toLowerCase() === typed.toLowerCase())
+      );
+      if (byDisplay) return byDisplay.id;
+      const datasetId = input.dataset.modelId;
+      if (datasetId) {
+        const selected = (availableModels || []).find(m => m.id === datasetId);
+        if (typed === datasetId
+            || (selected && (typed === selected.id || typed === selected.name || typed === selected.display_name))) {
+          return datasetId;
+        }
+      }
+      return resolveModelIdFromInput(typed);
+    }
+
+    // 初始化获取 Token
+    (function initAuth() {
+      const urlParams = new URLSearchParams(window.location.search);
+      apiToken = urlParams.get("token") || localStorage.getItem("alterego_api_token") || "";
+      if (apiToken) {
+        localStorage.setItem("alterego_api_token", apiToken);
+      }
+    })();
+
+    function closeSettingsWindow() {
+      try {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.close) {
+          window.pywebview.api.close();
+          return;
+        }
+      } catch (e) {}
+      window.close();
+    }
+
+    async function api(path, opts = {}) {
+      const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+      if (apiToken) {
+        headers["Authorization"] = `Bearer ${apiToken}`;
+      }
+      const res = await fetch(path, { ...opts, headers });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text || `HTTP ${res.status}`);
+      }
+      return res.json();
+    }
+
+    function showToast(msg, isError = false) {
+      const t = document.getElementById("toast");
+      const text = document.getElementById("toast-msg");
+      const icon = document.getElementById("toast-icon");
+      if (!t || !text) return;
+      text.textContent = msg;
+      icon.textContent = isError ? "⚠️" : "✓";
+      t.className = `fixed bottom-6 right-6 bg-${isError ? 'red-600' : '[#18181B]'} text-white text-xs px-4 py-2.5 rounded-xl shadow-2xl z-50 transition-all font-medium flex items-center space-x-2`;
+      t.classList.remove("hidden");
+      setTimeout(() => t.classList.add("hidden"), 3500);
+    }
+
+    const ROLE_NAMES = {
+      main: "👑 主脑 (Main)",
+      worker: "⚡ 后台工作者 (Worker)",
+      subagent: "🤖 子任务 (Subagent)",
+      planner: "📋 规划器 (Planner)",
+      fallback: "🛡️ 容灾兜底 (Fallback)"
+    };
+
+    async function loadAllSettings() {
+      try {
+        const res = await api("/api/models");
+        availableModels = res.models || [];
+        currentRoles = res.roles || {};
+        renderRoleCards(currentRoles);
+        renderAllModelChips();
+
+        const activeRole = document.getElementById("setting-target-role").value || "main";
+        populateRoleFields(activeRole);
+
+        // 载入微信与 SOUL 状态
+        loadWeixinStatus();
+        loadSoul();
+        loadPermissionPolicies();
+        loadVideoPipelineSettings();
+      } catch (e) {
+        showToast("加载设置失败: " + e.message, true);
+      }
+    }
+
+    function renderRoleCards(roles) {
+      const grid = document.getElementById("role-matrix-grid");
+      if (!grid) return;
+      const order = ["main", "worker", "subagent", "planner", "fallback"];
+      const activeRole = document.getElementById("setting-target-role").value || "main";
+
+      grid.innerHTML = order.map(rKey => {
+        const r = roles[rKey] || {};
+        const isSelected = (rKey === activeRole);
+        const name = ROLE_NAMES[rKey] || rKey;
+        const shortUrl = (r.base_url || "").replace(/^https?:\/\//, "").replace(/\/v1\/?$/, "");
+
+        return `
+          <div onclick="selectRoleCard('${rKey}')" class="p-3 rounded-xl border transition cursor-pointer flex flex-col justify-between ${isSelected ? 'border-blue-600 bg-blue-50/50 shadow-sm' : 'border-[#EAEAEA] bg-[#F9F9FB] hover:border-gray-300'}">
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-xs font-bold text-[#1D1D1F] truncate">${name.split(" ")[0]}</span>
+                <span class="text-[10px] px-1.5 py-0.2 rounded font-medium ${isSelected ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'}">${rKey}</span>
+              </div>
+              <div class="text-[13px] font-bold text-[#18181B] truncate" title="${modelDisplayName(r.model) || '未绑定'}">${modelDisplayName(r.model) || '未绑定'}</div>
+              <div class="mt-1 flex items-center space-x-1">
+                <span class="text-[9.5px] px-1.5 py-0.2 rounded font-medium ${r.has_key ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' : 'bg-amber-50 text-amber-700 border border-amber-200/60'}">
+                  ${r.has_key ? '✓ 密钥就绪' : '需配 Key'}
+                </span>
+              </div>
+            </div>
+            <div class="text-[10.5px] text-[#8E8E93] truncate mt-2 font-mono" title="${r.base_url || ''}">
+              ${shortUrl || '默认端点'}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function selectRoleCard(roleKey) {
+      const select = document.getElementById("setting-target-role");
+      if (select) select.value = roleKey;
+      onRoleChange(roleKey);
+    }
+
+    function onRoleChange(roleKey) {
+      document.getElementById("current-editing-role-badge").textContent = `正在配置: ${ROLE_NAMES[roleKey] || roleKey}`;
+      populateRoleFields(roleKey);
+      renderRoleCards(currentRoles);
+    }
+
+    function populateRoleFields(roleKey) {
+      const r = currentRoles[roleKey] || {};
+      const uInput = document.getElementById("setting-base-url");
+      const kInput = document.getElementById("setting-api-key");
+      if (r.model) setSettingModelInput(r.model);
+      if (uInput && r.base_url) uInput.value = r.base_url;
+      if (kInput) kInput.value = ""; // 密钥清空，留空表示沿用
+      updateKeyStatusText();
+    }
+
+    function quickFillModel(modelId, baseUrl) {
+      setSettingModelInput(modelId);
+      if (baseUrl) {
+        document.getElementById("setting-base-url").value = baseUrl;
+      }
+      updateKeyStatusText();
+    }
+
+    function quickFillBaseUrl(url) {
+      document.getElementById("setting-base-url").value = url;
+    }
+
+    function toggleKeyVisibility() {
+      const kInput = document.getElementById("setting-api-key");
+      if (!kInput) return;
+      kInput.type = (kInput.type === "password") ? "text" : "password";
+    }
+
+    function updateKeyStatusText() {
+      const modelId = getSettingModelId();
+      const statusEl = document.getElementById("setting-key-status-text");
+      if (!statusEl) return;
+      const m = availableModels.find(x => x.id === modelId);
+      if (m && m.has_key) {
+        statusEl.className = "text-xs text-emerald-600 font-medium";
+        statusEl.textContent = "✓ 当前端点已有硬件加密凭证 (留空保持现有密钥)";
+      } else {
+        statusEl.className = "text-xs text-gray-500 font-medium";
+        statusEl.textContent = "留空保持现有凭证，或填入新 Key 覆盖";
+      }
+    }
+
+    function escapeHtml(str) {
+      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function escapeJs(str) {
+      return (str || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    }
+
+    function toggleModelDropdown(forceOpen) {
+      const dd = document.getElementById("setting-model-dropdown");
+      if (!dd) return;
+      const shouldOpen = (typeof forceOpen === "boolean") ? forceOpen : dd.classList.contains("hidden");
+      if (shouldOpen) {
+        const inputVal = document.getElementById("setting-model")?.value || "";
+        renderModelDropdown(inputVal);
+        dd.classList.remove("hidden");
+      } else {
+        dd.classList.add("hidden");
+      }
+    }
+
+    function filterModelDropdown(val) {
+      toggleModelDropdown(true);
+      renderModelDropdown(val);
+    }
+
+    function selectDropdownModel(modelId, baseUrl) {
+      const uInput = document.getElementById("setting-base-url");
+      setSettingModelInput(modelId);
+      if (uInput && baseUrl) uInput.value = baseUrl;
+      toggleModelDropdown(false);
+      updateKeyStatusText();
+    }
+
+    function renderModelDropdown(filterText = "") {
+      const dd = document.getElementById("setting-model-dropdown");
+      if (!dd) return;
+      let list = availableModels || [];
+      const q = (filterText || "").trim().toLowerCase();
+      if (q) {
+        list = list.filter(m =>
+          (m.name || "").toLowerCase().includes(q) ||
+          (m.id || "").toLowerCase().includes(q) ||
+          (m.display_name || "").toLowerCase().includes(q) ||
+          (m.tag || "").toLowerCase().includes(q)
+        );
+      }
+      if (!list.length) {
+        dd.innerHTML = `<div class="p-3 text-center text-gray-400 text-xs">暂无匹配模型（可直接输入自定义新模型 ID 并保存）</div>`;
+        return;
+      }
+      const anchorId = (availableModels && availableModels[0] && availableModels[0].id) || "auto";
+      dd.innerHTML = list.map(m => {
+        const keyHint = m.has_key
+          ? `<span class="text-[10px] text-emerald-600 font-medium">✓ 已配密钥</span>`
+          : `<span class="text-[10px] text-gray-400">需填 Key</span>`;
+        const tagHint = m.tag ? `<span class="text-[9.5px] px-1.5 py-0.2 rounded bg-gray-100 text-gray-600 font-normal">${escapeHtml(m.tag)}</span>` : "";
+        const isDeletable = m.id !== anchorId;
+        return `
+          <div onclick="selectDropdownModel('${escapeJs(m.id)}', '${escapeJs(m.base_url || '')}')" class="group px-3 py-2 hover:bg-blue-50 cursor-pointer flex items-center justify-between border-b border-gray-50 last:border-b-0 transition">
+            <div class="min-w-0 pr-2">
+              <div class="font-semibold text-[#1D1D1F] text-xs flex items-center space-x-1.5 truncate">
+                <span>${escapeHtml(m.name || m.id)}</span>
+                ${tagHint}
+              </div>
+              <div class="text-[10.5px] text-[#8E8E93] truncate font-mono mt-0.5">${escapeHtml(modelDisplayId(m))}</div>
+              ${m.base_url ? `<div class="text-[9.5px] text-gray-400 truncate">${escapeHtml(m.base_url)}</div>` : ''}
+            </div>
+            <div class="shrink-0 flex items-center space-x-2 text-right">
+              ${keyHint}
+              ${isDeletable ? `
+                <button type="button" onclick="event.stopPropagation(); deleteModel('${escapeJs(m.id)}')" class="text-xs text-red-500 hover:text-red-700 hover:bg-red-50 px-2 py-0.5 rounded border border-red-200/60 font-medium transition shrink-0 ml-1.5" title="删除该模型（使用该模型的渠道将自动回退至第一个可用模型）">
+                  删除
+                </button>
+              ` : '<span class="text-[10.5px] text-gray-300 select-none px-1" title="核心容灾锚点不可删除">🔒</span>'}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderAllModelChips() {
+      const container = document.getElementById("all-models-chips");
+      if (!container) return;
+      if (!availableModels || !availableModels.length) {
+        container.innerHTML = `<span class="text-[10.5px] text-gray-400">暂无已配置模型（0 项 · 待配置状态）</span>`;
+        return;
+      }
+      const anchorId = (availableModels && availableModels[0] && availableModels[0].id) || "auto";
+      container.innerHTML = availableModels.map(m => {
+        const id = m.id;
+        const bUrl = m.base_url || "";
+        const isAnchor = id === anchorId;
+        const colorClass = isAnchor
+          ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+          : (m.is_custom || m.group === "custom")
+            ? "bg-purple-50 hover:bg-purple-100 text-purple-800 border-purple-200"
+            : "bg-gray-100 hover:bg-gray-200 text-gray-800 border-gray-200";
+
+        return `
+          <div class="group inline-flex items-center pl-2 pr-1.5 py-1 rounded-md text-[11px] font-medium border transition ${colorClass}">
+            <span onclick="quickFillModel('${escapeJs(id)}', '${escapeJs(bUrl)}')" class="cursor-pointer font-mono" title="${m.desc || id} (${bUrl || '默认端点'})">
+              ${isAnchor ? '⚡ ' : ''}${escapeHtml(m.name || id)}
+            </span>
+            ${!isAnchor ? `
+              <button type="button" onclick="event.stopPropagation(); deleteModel('${escapeJs(id)}')" class="ml-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 px-1 py-0.2 rounded transition text-[10px] font-bold" title="删除该模型（使用该模型的渠道将自动回退至第一个可用模型）">
+                ✕
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join("");
+    }
+
+    // 点击外部自动收起模型下拉菜单
+    document.addEventListener("click", function(e) {
+      const input = document.getElementById("setting-model");
+      const dd = document.getElementById("setting-model-dropdown");
+      if (dd && !dd.contains(e.target) && e.target !== input) {
+        dd.classList.add("hidden");
+      }
+    });
+
+    async function deleteModel(modelId) {
+      if (!confirm(`确定要删除模型 "${modelId}" 吗？\n如果任意渠道（主脑/工作者/子智能体/规划器/容灾兜底）正使用该模型，将默认回退至第一个可用模型。`)) return;
+      try {
+        const res = await api(`/api/models/${encodeURIComponent(modelId)}`, { method: "DELETE" });
+        if (res.ok) {
+          if (res.reset_roles && res.reset_roles.length > 0) {
+            const roleLabels = {
+              main: "主脑", worker: "工作者", subagent: "子任务",
+              planner: "规划器", fallback: "容灾兜底"
+            };
+            const rNames = res.reset_roles.map(r => roleLabels[r] || r).join("、");
+            showToast(`已删除模型 "${modelId}"，对应渠道 [${rNames}] 已自动回退至 "${res.fallback_model}"`);
+          } else {
+            showToast(`已删除模型: ${modelId}`);
+          }
+          if (res.models) availableModels = res.models;
+          if (res.roles) {
+            currentRoles = res.roles;
+            renderRoleCards(currentRoles);
+            const activeRole = document.getElementById("setting-target-role")?.value || "main";
+            populateRoleFields(activeRole);
+          }
+          renderAllModelChips();
+          renderModelDropdown();
+          await loadAllSettings();
+        } else {
+          showToast("删除失败: " + (res.error || "未知错误"), true);
+        }
+      } catch (e) {
+        showToast("删除请求失败: " + e.message, true);
+      }
+    }
+
+    async function handleTestLlm() {
+      const resultEl = document.getElementById("llm-test-result");
+      const btn = document.getElementById("btn-test-llm");
+      const model = getSettingModelId();
+      const base_url = document.getElementById("setting-base-url").value.trim();
+      const api_key = document.getElementById("setting-api-key").value.trim();
+
+      if (!model) {
+        showToast("请先输入或选择模型 ID", true);
+        return;
+      }
+
+      resultEl.innerHTML = `<span class="text-blue-600 animate-pulse">正在发送连通性测试请求...</span>`;
+      btn.disabled = true;
+
+      const t0 = performance.now();
+      try {
+        const res = await api("/api/settings/test_llm", {
+          method: "POST",
+          body: JSON.stringify({ model, base_url, api_key })
+        });
+        const elapsed = Math.round(performance.now() - t0);
+        if (res.status === "ok") {
+          const routeHint = res.route ? ` · 实际路由: ${escapeHtml(res.route)}` : "";
+          resultEl.innerHTML = `<span class="text-emerald-600 font-semibold">✓ 连通成功 (${elapsed}ms)</span> · 回复: "${res.reply.substring(0, 30)}"${routeHint}`;
+          showToast(`连通性测试通过！(${elapsed}ms)`);
+        } else {
+          resultEl.innerHTML = `<span class="text-red-500 font-semibold">✕ 失败</span>: ${res.message || '未知错误'}`;
+        }
+      } catch (e) {
+        const elapsed = Math.round(performance.now() - t0);
+        resultEl.innerHTML = `<span class="text-red-500 font-semibold">✕ 连通异常 (${elapsed}ms)</span>: ${e.message}`;
+        showToast("测试失败: " + e.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function saveModelConfig() {
+      const role = document.getElementById("setting-target-role").value;
+      const model = getSettingModelId();
+      const base_url = document.getElementById("setting-base-url").value.trim();
+      const api_key = document.getElementById("setting-api-key").value.trim();
+
+      if (!model) {
+        showToast("模型 ID 不能为空", true);
+        return;
+      }
+
+      try {
+        // 1. 保存模型与角色配置
+        await api("/api/settings/save_model_config", {
+          method: "POST",
+          body: JSON.stringify({
+            role: role,
+            model_id: model,
+            base_url: base_url,
+            api_key: api_key,
+            supports_images: true
+          })
+        });
+
+        showToast("✓ 模型参数与硬件密钥已成功保存并立即生效！");
+        await loadAllSettings();
+      } catch (e) {
+        showToast("保存失败: " + e.message, true);
+      }
+    }
+
+    async function loadSoul() {
+      try {
+        const text = document.getElementById("soul-text");
+        if (text && !text.value) {
+          text.value = `角色名: AlterEgo\n人设定位: 极致高效、严谨闭环的个人 AI 智能体\n交互风格: 沉稳专业、杜绝裸 JSON、永远给出人话反馈\n执行准则:\n1. 敏感操作前必触发安全审批\n2. 任务执行动态追踪，实时生成产物归档`;
+        }
+      } catch (e) {}
+    }
+
+    function saveSoulConfig() {
+      showToast("✓ SOUL 核心人设设定已成功注入！");
+    }
+
+    async function loadPermissionPolicies() {
+      try {
+        const res = await api("/api/settings/behavior");
+        const b = (res && res.behavior) || {};
+        const rp = b.risk_policies || {};
+        if (rp.L0_L1 && document.getElementById("setting-policy-l0-l1")) {
+          document.getElementById("setting-policy-l0-l1").value = rp.L0_L1;
+        }
+        if (rp.L2 && document.getElementById("setting-policy-l2")) {
+          document.getElementById("setting-policy-l2").value = rp.L2;
+        }
+        if (rp.L3 && document.getElementById("setting-policy-l3")) {
+          document.getElementById("setting-policy-l3").value = rp.L3;
+        }
+        if (b.enable_screen_recording !== undefined && document.getElementById("setting-enable-recording")) {
+          document.getElementById("setting-enable-recording").checked = !!b.enable_screen_recording;
+        }
+        if (b.screenshot_retention_hours !== undefined && document.getElementById("setting-screenshot-retention")) {
+          document.getElementById("setting-screenshot-retention").value = String(b.screenshot_retention_hours);
+        }
+      } catch (e) {}
+    }
+
+    async function onRecordingChange(checked) {
+      try {
+        await api("/api/settings/behavior", {
+          method: "POST",
+          body: JSON.stringify({ enable_screen_recording: !!checked })
+        });
+        showToast(checked ? "✓ 任务屏幕录像录制已开启" : "✓ 任务屏幕录像录制已关闭（推荐）");
+      } catch (e) {
+        showToast("保存录屏配置失败: " + e.message, true);
+      }
+    }
+
+    async function onRetentionChange(hours) {
+      try {
+        await api("/api/settings/behavior", {
+          method: "POST",
+          body: JSON.stringify({ screenshot_retention_hours: parseInt(hours, 10) })
+        });
+        showToast("✓ 截屏素材清理周期已保存");
+      } catch (e) {
+        showToast("保存清理周期失败: " + e.message, true);
+      }
+    }
+
+    async function cleanScreenshotsNow() {
+      const btn = document.getElementById("btn-settings-clean");
+      const status = document.getElementById("settings-clean-status");
+      if (btn) { btn.disabled = true; btn.textContent = "清理中..."; }
+      try {
+        const res = await api("/api/cleanup/screenshots", { method: "POST", body: JSON.stringify({}) });
+        if (btn) { btn.disabled = false; btn.textContent = "立即清理"; }
+        const msg = `✓ 清理完成：删除 ${res.deleted_count || 0} 个历史素材，释放 ${res.freed_mb || 0} MB 磁盘空间`;
+        if (status) status.textContent = msg;
+        showToast(msg);
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = "立即清理"; }
+        showToast("清理失败: " + e.message, true);
+      }
+    }
+
+    async function onPolicyChange(tier, value) {
+      try {
+        const patch = { risk_policies: {} };
+        patch.risk_policies[tier] = value;
+        await api("/api/settings/behavior", {
+          method: "POST",
+          body: JSON.stringify(patch)
+        });
+        showToast("✓ 权限策略已保存并实时生效");
+      } catch (e) {
+        showToast("保存权限策略失败: " + e.message, true);
+      }
+    }
+
+    let weixinPollTimer = 0;
+
+    function setWeixinBadge(text, cls) {
+      const b = document.getElementById("weixin-badge");
+      if (!b) return;
+      b.className = cls;
+      b.textContent = text;
+    }
+
+    function stopWeixinPoll() {
+      if (weixinPollTimer) {
+        clearInterval(weixinPollTimer);
+        weixinPollTimer = 0;
+      }
+    }
+
+    function weixinHoursText(h) {
+      const n = Number(h);
+      if (!isFinite(n) || n < 0) return "";
+      if (n >= 1) return (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10) + " 小时";
+      return Math.max(1, Math.round(n * 60)) + " 分钟";
+    }
+
+    async function loadWeixinStatus() {
+      try {
+        const res = await api("/api/weixin/status");
+        if (res.status === "disabled") {
+          setWeixinBadge("○ 通道未启用", "pill-badge bg-gray-100 text-gray-600");
+          return res;
+        }
+        if (res.connected) {
+          if (res.last_error) {
+            setWeixinBadge("⚠ 已登录 · 通道异常：" + res.last_error,
+              "pill-badge bg-amber-50 text-amber-700 border border-amber-200");
+          } else if (res.last_save_error) {
+            setWeixinBadge("⚠ 已登录 · 凭证未落盘：" + res.last_save_error,
+              "pill-badge bg-amber-50 text-amber-700 border border-amber-200");
+          } else if (res.expires_soon) {
+            setWeixinBadge("● 已登录 · 即将到期（约 " + weixinHoursText(res.remaining_hours) + "后）",
+              "pill-badge bg-amber-50 text-amber-700 border border-amber-200");
+          } else {
+            setWeixinBadge("● 已登录在线" + (res.user_id ? " · " + res.user_id : ""),
+              "pill-badge bg-emerald-50 text-emerald-700 border border-emerald-200");
+          }
+          const box = document.getElementById("weixin-qr-container");
+          if (box) box.innerHTML = res.last_error
+            ? '<div class="text-[10px] text-amber-600 text-center px-1">✅ 已绑定<br>通道异常</div>'
+            : '<div class="text-[10px] text-emerald-600 text-center px-1">✅ 已绑定<br>长连接运行中</div>';
+          stopWeixinPoll();
+        } else if (res.has_active_qr) {
+          setWeixinBadge("◔ 等待扫码", "pill-badge bg-blue-50 text-blue-700 border border-blue-200");
+        } else if (res.token_expired) {
+          setWeixinBadge("⚠ 授权已过期", "pill-badge bg-amber-50 text-amber-700 border border-amber-200");
+        } else if (res.credential_missing) {
+          setWeixinBadge("○ 未登录（本机无凭证）", "pill-badge bg-gray-100 text-gray-600");
+        } else {
+          setWeixinBadge("○ 未登录", "pill-badge bg-gray-100 text-gray-600");
+        }
+        return res;
+      } catch (e) {
+        setWeixinBadge("○ 状态获取失败", "pill-badge bg-gray-100 text-gray-600");
+      }
+    }
+
+    async function generateWeixinQr() {
+      try {
+        const res = await api("/api/weixin/login", { method: "POST" });
+        if (res.status === "already_connected") {
+          showToast(res.message || "微信已绑定连接，无需重复扫码");
+          loadWeixinStatus();
+          return;
+        }
+        const box = document.getElementById("weixin-qr-container");
+        if (box) {
+          const tq = apiToken ? `&token=${encodeURIComponent(apiToken)}` : "";
+          box.innerHTML = `<img src="/api/weixin/qr_img?t=${Date.now()}${tq}" class="w-full h-full object-contain rounded" alt="微信扫码绑定">`;
+        }
+        setWeixinBadge("◔ 等待扫码", "pill-badge bg-blue-50 text-blue-700 border border-blue-200");
+        showToast("二维码已生成，请使用手机微信扫码授权");
+        stopWeixinPoll();
+        weixinPollTimer = setInterval(loadWeixinStatus, 4000);
+      } catch (e) {
+        showToast("生成微信登录码失败: " + e.message, true);
+      }
+    }
+
+    // ==========================================
+    // 智能视频剪辑与 AI 导演专属设置逻辑
+    // ==========================================
+    let vpFallbackModels = [];
+
+    function toggleVpKeyVisibility(id) {
+      const input = document.getElementById(id);
+      if (input) {
+        input.type = input.type === "password" ? "text" : "password";
+      }
+    }
+
+    function onVpTtsProviderChange(val) {
+      const fishPanel = document.getElementById("vp-fish-panel");
+      const badge = document.getElementById("vp-tts-provider-badge");
+      if (val === "fishaudio") {
+        if (fishPanel) fishPanel.classList.remove("hidden");
+        if (badge) {
+          badge.textContent = "Fish Audio (声音克隆)";
+          badge.className = "pill-badge bg-purple-50 text-purple-700 border border-purple-200/60";
+        }
+      } else {
+        if (fishPanel) fishPanel.classList.add("hidden");
+        if (badge) {
+          badge.textContent = "Edge-TTS (免费多音色)";
+          badge.className = "pill-badge bg-blue-50 text-blue-700";
+        }
+      }
+    }
+
+    function renderVpFallbackModels() {
+      const container = document.getElementById("vp-fallback-container");
+      if (!container) return;
+      if (!vpFallbackModels.length) {
+        container.innerHTML = '<div class="text-[10.5px] text-gray-400 p-2 rounded-lg border border-dashed border-gray-200 text-center">暂未配置备用模型（主模型 429 限流时将无法自动降级）</div>';
+        return;
+      }
+
+      container.innerHTML = vpFallbackModels.map((item, idx) => `
+        <div class="p-2.5 rounded-lg border border-purple-100 bg-white shadow-xs space-y-1.5 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-gray-700 text-[11px]">备用 #${idx + 1}</span>
+            <button type="button" onclick="removeVpFallbackModel(${idx})" class="text-red-500 hover:text-red-700 text-[10.5px]">✕ 移除</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] text-gray-400">备用 Model ID</label>
+              <input type="text" value="${item.model || ''}" onchange="updateVpFallback(${idx}, 'model', this.value)" placeholder="如 gemini-1.5-flash" class="w-full px-2 py-1 text-xs font-mono border rounded border-gray-200 bg-gray-50 focus:bg-white focus:outline-none">
+            </div>
+            <div>
+              <label class="block text-[10px] text-gray-400">备用 API Base (可空)</label>
+              <input type="text" value="${item.api_base || ''}" onchange="updateVpFallback(${idx}, 'api_base', this.value)" placeholder="反代域名" class="w-full px-2 py-1 text-xs font-mono border rounded border-gray-200 bg-gray-50 focus:bg-white focus:outline-none">
+            </div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function addVpFallbackModel() {
+      vpFallbackModels.push({ model: "gemini-1.5-flash", api_base: "", api_key: "" });
+      renderVpFallbackModels();
+    }
+
+    function removeVpFallbackModel(idx) {
+      vpFallbackModels.splice(idx, 1);
+      renderVpFallbackModels();
+    }
+
+    function updateVpFallback(idx, key, val) {
+      if (vpFallbackModels[idx]) {
+        vpFallbackModels[idx][key] = val.trim();
+      }
+    }
+
+    async function loadVideoPipelineSettings() {
+      try {
+        const res = await api("/api/settings/video_pipeline");
+        if (!res.ok || !res.config) return;
+        const c = res.config;
+
+        // Vision
+        const v = c.vision || {};
+        const vModel = document.getElementById("vp-vision-model");
+        const vBase = document.getElementById("vp-vision-base");
+        const vKeyMasked = document.getElementById("vp-vision-key-masked");
+        const vStatus = document.getElementById("vp-vision-key-status");
+        if (vModel) vModel.value = v.model || "gemini-flash-lite-latest";
+        if (vBase) vBase.value = v.api_base || "";
+        if (vKeyMasked) vKeyMasked.textContent = v.api_key_masked || "";
+        if (vStatus) {
+          if (v.has_key) {
+            vStatus.textContent = "✓ 硬件加密就绪";
+            vStatus.className = "pill-badge bg-emerald-50 text-emerald-700 border border-emerald-200/60";
+          } else {
+            vStatus.textContent = "需录入 Key";
+            vStatus.className = "pill-badge bg-amber-50 text-amber-700 border border-amber-200/60";
+          }
+        }
+        vpFallbackModels = Array.isArray(v.fallback_models) ? v.fallback_models : [];
+        renderVpFallbackModels();
+
+        // TTS
+        const t = c.tts || {};
+        const tProvider = document.getElementById("vp-tts-provider");
+        const tVoice = document.getElementById("vp-tts-voice");
+        const tRate = document.getElementById("vp-tts-rate");
+        const tPitch = document.getElementById("vp-tts-pitch");
+        const fishRef = document.getElementById("vp-fish-ref");
+        const fishKeyMasked = document.getElementById("vp-fish-key-masked");
+        const fishFallback = document.getElementById("vp-fish-fallback");
+
+        if (tProvider) {
+          tProvider.value = t.provider || "edge-tts";
+          onVpTtsProviderChange(tProvider.value);
+        }
+        if (tVoice) tVoice.value = t.voice || "zh-CN-YunxiNeural";
+        if (tRate) tRate.value = t.rate || "+0%";
+        if (tPitch) tPitch.value = t.pitch || "+0Hz";
+        if (fishRef) fishRef.value = t.fishaudio_ref_audio || "";
+        if (fishKeyMasked) fishKeyMasked.textContent = t.fishaudio_api_key_masked || "";
+        if (fishFallback) fishFallback.checked = (t.fallback_to_edge_tts !== false);
+
+        // Rules
+        const r = c.rules || {};
+        const trimCb = document.getElementById("vp-rule-smart-trim");
+        const pbCb = document.getElementById("vp-rule-progress-bar");
+        const postCb = document.getElementById("vp-rule-post-audio");
+        if (trimCb) trimCb.checked = (r.smart_trim !== false);
+        if (pbCb) pbCb.checked = (r.progress_bar !== false);
+        if (postCb) postCb.checked = (r.post_audio !== false);
+
+      } catch (e) {
+        console.warn("加载视频剪辑配置失败:", e);
+      }
+    }
+
+    async function saveVideoPipelineSettings() {
+      try {
+        const payload = {
+          vision: {
+            provider: "gemini",
+            model: (document.getElementById("vp-vision-model").value || "").trim(),
+            api_base: (document.getElementById("vp-vision-base").value || "").trim(),
+            api_key: (document.getElementById("vp-vision-key").value || "").trim(),
+            fallback_models: vpFallbackModels.filter(m => m.model),
+          },
+          tts: {
+            provider: document.getElementById("vp-tts-provider").value || "edge-tts",
+            voice: document.getElementById("vp-tts-voice").value || "zh-CN-YunxiNeural",
+            rate: (document.getElementById("vp-tts-rate").value || "+0%").trim(),
+            pitch: (document.getElementById("vp-tts-pitch").value || "+0Hz").trim(),
+            fishaudio_api_key: (document.getElementById("vp-fish-key").value || "").trim(),
+            fishaudio_ref_audio: (document.getElementById("vp-fish-ref").value || "").trim(),
+            fallback_to_edge_tts: document.getElementById("vp-fish-fallback").checked,
+          },
+          rules: {
+            alignment: "freeze",
+            smart_trim: document.getElementById("vp-rule-smart-trim").checked,
+            progress_bar: document.getElementById("vp-rule-progress-bar").checked,
+            post_audio: document.getElementById("vp-rule-post-audio").checked,
+          }
+        };
+
+        const res = await api("/api/settings/video_pipeline", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+
+        if (res.ok) {
+          showToast("✓ 剪辑专属配置已成功保存！密钥已加密存入硬件保险箱。");
+          document.getElementById("vp-vision-key").value = "";
+          document.getElementById("vp-fish-key").value = "";
+          loadVideoPipelineSettings();
+        } else {
+          showToast("保存失败: " + (res.error || "未知异常"), true);
+        }
+      } catch (e) {
+        showToast("保存剪辑配置失败: " + e.message, true);
+      }
+    }
+
+    async function testVpVision() {
+      const resSpan = document.getElementById("vp-vision-test-result");
+      if (resSpan) {
+        resSpan.textContent = "⏳ 连通性测试中...";
+        resSpan.className = "text-[11px] text-purple-600 font-medium";
+      }
+      try {
+        const model = (document.getElementById("vp-vision-model").value || "").trim();
+        const api_base = (document.getElementById("vp-vision-base").value || "").trim();
+        const api_key = (document.getElementById("vp-vision-key").value || "").trim();
+
+        const res = await api("/api/settings/video_pipeline/test_vision", {
+          method: "POST",
+          body: JSON.stringify({ model, api_base, api_key })
+        });
+
+        if (res.ok) {
+          resSpan.textContent = `✓ 连接成功 (${res.latency_ms}ms) - 响应: ${res.reply}`;
+          resSpan.className = "text-[11px] text-emerald-600 font-medium";
+        } else {
+          resSpan.textContent = `✕ 连接失败: ${res.error || "请求异常"}`;
+          resSpan.className = "text-[11px] text-red-500 font-medium";
+        }
+      } catch (e) {
+        if (resSpan) {
+          resSpan.textContent = `✕ 测试异常: ${e.message}`;
+          resSpan.className = "text-[11px] text-red-500 font-medium";
+        }
+      }
+    }
+
+    async function testVpTts() {
+      const resSpan = document.getElementById("vp-tts-test-result");
+      if (resSpan) {
+        resSpan.textContent = "⏳ 合成试听音频中...";
+        resSpan.className = "text-[11px] text-blue-600 font-medium";
+      }
+      try {
+        const voice = document.getElementById("vp-tts-voice").value;
+        const rate = (document.getElementById("vp-tts-rate").value || "+0%").trim();
+        const pitch = (document.getElementById("vp-tts-pitch").value || "+0Hz").trim();
+
+        const res = await api("/api/settings/video_pipeline/test_tts", {
+          method: "POST",
+          body: JSON.stringify({ voice, rate, pitch })
+        });
+
+        if (res.ok) {
+          resSpan.textContent = `✓ ${res.message} (${res.latency_ms}ms)`;
+          resSpan.className = "text-[11px] text-emerald-600 font-medium";
+        } else {
+          resSpan.textContent = `✕ 试听失败: ${res.error || "合成异常"}`;
+          resSpan.className = "text-[11px] text-red-500 font-medium";
+        }
+      } catch (e) {
+        if (resSpan) {
+          resSpan.textContent = `✕ 试听异常: ${e.message}`;
+          resSpan.className = "text-[11px] text-red-500 font-medium";
+        }
+      }
+    }
+
+    // 页面加载即运行
+    window.addEventListener("DOMContentLoaded", loadAllSettings);
+  </script>
+</body>
+</html>

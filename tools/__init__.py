@@ -10,6 +10,7 @@ from . import file_tools
 from .file_tools import FILE_TOOLS
 from .media_tools import MEDIA_TOOLS
 from .media_tools import configure as _media_configure
+from .video_tools import VIDEO_TOOLS
 from .shell_exec import SHELL_TOOL
 from .web_search import WEB_SEARCH_TOOL
 from .web_search import configure as _ws_configure
@@ -39,6 +40,8 @@ def register_all(registry: ToolRegistry, cfg: dict, api_key: str = ""):
     _media_configure(media_cfg.get("base_url", ""), llm_key)
     for t in MEDIA_TOOLS:
         registry.register(t)
+    for t in VIDEO_TOOLS:
+        registry.register(t)
 
     browser_cfg = tools_cfg.get("browser", {})
     if browser_cfg.get("enabled", True):
@@ -50,12 +53,15 @@ def register_all(registry: ToolRegistry, cfg: dict, api_key: str = ""):
         cb = CircuitBreaker("default")
         split_screen = browser_cfg.get("split_screen", True)
         browser_ratio = float(browser_cfg.get("browser_ratio", 0.80))
+        auto_record_cfg = browser_cfg.get("auto_record")
+        if auto_record_cfg is None:
+            auto_record_cfg = cfg.get("behavior", {}).get("enable_screen_recording", False)
         bw = BrowserWorker(
             pm, cb, profile="default",
-            headless=browser_cfg.get("headless", False),
+            headless=False,  # 严格禁止无头模式，必须打开真实可见的 Edge 浏览器窗口
             split_screen=split_screen,
             browser_ratio=browser_ratio,
-            auto_record=browser_cfg.get("auto_record", True),
+            auto_record=bool(auto_record_cfg),
         )
         registry.browser_worker = bw
         for t in make_browser_tools(bw):
@@ -63,9 +69,11 @@ def register_all(registry: ToolRegistry, cfg: dict, api_key: str = ""):
 
     desktop_cfg = tools_cfg.get("desktop", {})
     if desktop_cfg.get("enabled", True):
-        from .desktop import DESKTOP_TOOLS
+        from .desktop import DESKTOP_TOOLS, DESKTOP_ALIASES
         for t in DESKTOP_TOOLS:
             registry.register(_apply_cfg(t, desktop_cfg))
+        for alias, target in DESKTOP_ALIASES.items():
+            registry.register_alias(alias, target)
 
 
 def _apply_cfg(tool: ToolDefinition, cfg: dict) -> ToolDefinition:

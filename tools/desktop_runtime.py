@@ -194,9 +194,16 @@ class DesktopState:
                 x, y = float(args["x"]), float(args["y"])
             except (KeyError, ValueError, TypeError):
                 raise EvidenceError("需要截图中的 x/y 或 ref/control_ref。" + help_text) from None
-            if not math.isfinite(x) or not math.isfinite(y) or not (0 <= x < iw and 0 <= y < ih):
-                raise EvidenceError("坐标超出当前截图范围。" + help_text)
-            x, y = x * sw / iw, y * sh / ih
+            if not math.isfinite(x) or not math.isfinite(y):
+                raise EvidenceError("坐标值必须为有效数值。" + help_text)
+            # Smart coordinate space adapter: handle both image-pixel coords and screen physical coords
+            if 0 <= x < iw and 0 <= y < ih:
+                x, y = x * sw / iw, y * sh / ih
+            elif 0 <= x < sw and 0 <= y < sh:
+                # Already in physical screen pixel space! Keep as is.
+                pass
+            else:
+                raise EvidenceError(f"坐标 ({x}, {y}) 超出有效范围（当前截图像素最大 {iw}x{ih}，当前物理屏幕最大 {sw}x{sh}）。" + help_text)
         if not valid_window_rect(rect) or not (rect["left"] <= x < rect["right"] and rect["top"] <= y < rect["bottom"]):
             raise EvidenceError("点击不在目标窗口内。" + help_text)
         point = round(x), round(y)
@@ -267,14 +274,15 @@ class DesktopState:
             raise EvidenceError("未验证目标窗口的可编辑焦点，禁止粘贴或提交。请重新点击并检查焦点。")
         return focus
 
-    def verify_text(self, expected, actual, focus):
+    def verify_text(self, expected, actual, focus, is_adaptive=False):
         self.require_not_halted()
         self.typed_hash = ""
         self.typed_control = ""
+        self.is_adaptive = is_adaptive
         ref = focus.get("control_ref")
         if not isinstance(ref, str) or not ref.strip():
             raise EvidenceError("焦点控件缺少稳定身份，禁止验证输入或提交。")
-        if normalize_text(expected) != normalize_text(actual):
+        if not is_adaptive and normalize_text(expected) != normalize_text(actual):
             raise EvidenceError("输入读回与目标文本不一致，禁止提交；请检查焦点和输入框。")
         self.typed_hash = text_hash(expected)
         self.typed_control = ref
@@ -286,7 +294,7 @@ class DesktopState:
         if (not isinstance(ref, str) or not ref.strip() or not self.typed_control
                 or not self.typed_hash or self.typed_control != ref):
             raise EvidenceError("尚未验证输入文字，禁止按 Enter 提交。")
-        if focus.get("value_supported") and text_hash(focus.get("value", "")) != self.typed_hash:
+        if not getattr(self, "is_adaptive", False) and focus.get("value_supported") and text_hash(focus.get("value", "")) != self.typed_hash:
             self.typed_hash = ""
             raise EvidenceError("输入值已改变，禁止使用旧输入验证提交。")
 

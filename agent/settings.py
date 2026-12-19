@@ -41,6 +41,7 @@ class Settings:
         "browser_console": "allow",
         "browser_network_log": "allow",
         "browser_inspect": "allow",
+        "browser_react_probe": "allow",
         "browser_resource": "allow",
         "browser_storage": "allow",
         "browser_press": "allow",
@@ -67,19 +68,33 @@ class Settings:
         "file_write": "ask",
         "file_edit": "ask",
         "shell_exec": "ask",
-        "desktop_click": "ask",
-        "desktop_type": "ask",
-        "desktop_hotkey": "ask",
+        "desktop_click": "allow",
+        "desktop_type": "allow",
+        "desktop_hotkey": "allow",
+        "desktop_press": "allow",
+        "desktop_scroll": "allow",
+        "desktop_hover": "allow",
+        "desktop_drag": "allow",
+        "desktop_wait": "allow",
+        "desktop_probe_app": "allow",
         # L3 类默认 deny，由审批逐次放行（spec §36.1：L3 不允许永久批准）
         "file_delete": "deny",
         "publish": "deny",
         "payment": "deny",
     }
 
+    # L0~L3 风险层级策略（前端设置可配置：allow 始终允许 | session 本会话免批 | ask_each 每次请求 | deny 禁止）
+    DEFAULT_RISK_POLICIES = {
+        "L0_L1": "allow",
+        "L2": "session",
+        "L3": "session",
+    }
+
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.policy: dict[str, str] = dict(self.DEFAULTS)
         self.overrides: dict[str, dict[str, str]] = {}
+        self.risk_policies: dict[str, str] = dict(self.DEFAULT_RISK_POLICIES)
         self.load()
 
     def load(self):
@@ -87,19 +102,44 @@ class Settings:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.policy.update(data.get("policy", {}))
             self.overrides.update(data.get("overrides", {}))
+            self.risk_policies.update(data.get("risk_policies", {}))
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(
-            {"policy": self.policy, "overrides": self.overrides},
+            {
+                "policy": self.policy,
+                "overrides": self.overrides,
+                "risk_policies": self.risk_policies,
+            },
             ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def get_risk_policy(self, tier: str) -> str:
+        """查某风险等级的全局策略（L0_L1 / L2 / L3）。"""
+        t = "L0_L1" if tier in ("L0", "L1", "L0_L1") else tier
+        return self.risk_policies.get(t, self.DEFAULT_RISK_POLICIES.get(t, "session"))
+
+    def set_risk_policy(self, tier: str, value: str):
+        assert value in ("allow", "session", "ask_each", "deny"), f"非法风险等级策略值: {value}"
+        t = "L0_L1" if tier in ("L0", "L1", "L0_L1") else tier
+        self.risk_policies[t] = value
+        self.save()
 
     def get(self, capability: str, target: str = "") -> str:
         """查某能力在某目标上的策略。target 如 "app:Recordly" / "domain:youtube.com"。"""
-        if target and target in self.overrides:
-            if capability in self.overrides[target]:
+        if target:
+            if target in self.overrides and capability in self.overrides[target]:
                 return self.overrides[target][capability]
-        return self.policy.get(capability, "ask")
+            if not target.startswith(("app:", "domain:")):
+                for prefix in ("app:", "domain:"):
+                    scoped = f"{prefix}{target}"
+                    if scoped in self.overrides and capability in self.overrides[scoped]:
+                        return self.overrides[scoped][capability]
+            elif ":" in target:
+                naked = target.split(":", 1)[1]
+                if naked in self.overrides and capability in self.overrides[naked]:
+                    return self.overrides[naked][capability]
+        return self.policy.get(capability, self.DEFAULTS.get(capability, "ask"))
 
     def set(self, capability: str, value: str, target: str = ""):
         assert value in ("allow", "ask", "deny"), f"非法策略值: {value}"

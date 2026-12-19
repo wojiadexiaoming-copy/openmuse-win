@@ -164,7 +164,8 @@ def show_approval_toast(
     detail_xml = _xml_esc(f"明细：{clean_detail}")
 
     token_arg = f"&amp;token={api_token}" if api_token else ""
-    approve_url = f"alterego://resolve?id={aid}&amp;approved=1&amp;scope=once&amp;port={port}{token_arg}"
+    approve_session_url = f"alterego://resolve?id={aid}&amp;approved=1&amp;scope=session&amp;port={port}{token_arg}"
+    approve_once_url = f"alterego://resolve?id={aid}&amp;approved=1&amp;scope=once&amp;port={port}{token_arg}"
     reject_url = f"alterego://resolve?id={aid}&amp;approved=0&amp;scope=once&amp;port={port}{token_arg}"
 
     ps_code = f"""
@@ -181,7 +182,8 @@ $xml = @"
         </binding>
     </visual>
     <actions>
-        <action content="✔ 批准授权" arguments="{approve_url}" activationType="protocol"/>
+        <action content="✔ 批准授权 (本会话)" arguments="{approve_session_url}" activationType="protocol"/>
+        <action content="仅本次" arguments="{approve_once_url}" activationType="protocol"/>
         <action content="✕ 拒绝" arguments="{reject_url}" activationType="protocol"/>
     </actions>
 </toast>

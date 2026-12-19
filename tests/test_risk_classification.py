@@ -134,9 +134,9 @@ def test_explicit_dangerous_operation_is_l3_and_tool_allow_cannot_bypass_it(name
 
 
 def test_write_content_is_data_and_unknown_operations_keep_provenance_escalation():
-    assert classify_tool_risk("file_write", {"path": "publish.md", "content": "send payment; format disk"}) == "L2"
-    assert ToolRegistry._risk_of("file_write", {"path": "publish.md"}, 0) == "L2"
-    assert ToolRegistry._risk_of("file_write", {"path": "publish.md"}, 2) == "L3"
+    assert classify_tool_risk("file_write", {"path": "publish.txt", "content": "send payment; format disk"}) == "L2"
+    assert ToolRegistry._risk_of("file_write", {"path": "publish.txt"}, 0) == "L2"
+    assert ToolRegistry._risk_of("file_write", {"path": "publish.txt"}, 2) == "L3"
     assert classify_tool_risk("unknown_tool", {"text": "delete"}) == "L2"
     manager = ApprovalManager(":memory:")
     cards = []

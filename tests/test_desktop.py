@@ -199,8 +199,9 @@ def test_desktop_open_app_shortcut(monkeypatch, tmp_path):
 
     res = desktop.desktop_open_app({"app_name": "Clash Verge"})
     assert "[已成功打开]" in res
-    assert "已请求最大化，截图前将验证" in res
-    mock_startfile.assert_called_once_with(str(tmp_path / "Clash Verge.lnk"), show_cmd=3)
+    assert "已请求最大化" in res
+    assert "验证" in res
+    mock_startfile.assert_called_once_with(str(tmp_path / "Clash Verge.lnk"), show_cmd=1)
 
 
 def test_desktop_open_app_folder(monkeypatch, tmp_path):
@@ -217,8 +218,9 @@ def test_desktop_open_app_folder(monkeypatch, tmp_path):
     res = desktop.desktop_open_app({"app_name": "ffmeng"})
     assert "[已成功打开]" in res
     assert "文件夹" in res
-    assert "已请求最大化，截图前将验证" in res
-    mock_startfile.assert_called_once_with(str(folder_path), show_cmd=3)
+    assert "已请求最大化" in res
+    assert "验证" in res
+    mock_startfile.assert_called_once_with(str(folder_path), show_cmd=1)
 
 
 def test_desktop_type_clipboard_restore(monkeypatch):

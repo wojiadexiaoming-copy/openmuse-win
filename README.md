@@ -341,9 +341,10 @@ llm:
 ```
 openmuse-win/
 ├── agent/                  # 自研 ReAct 编排核心、角色路由、上下文压缩与主状态机
-├── tools/                  # 工具箱：浏览器自动化 (browser/)、桌面控制 (desktop/)、Shell/File 等
+├── tools/                  # 工具箱：浏览器自动化 (browser/)、桌面控制、视频剪辑工具、Shell/File 等
+├── video_pipeline/         # 智能视频剪辑与 AI 导演子系统（多模态分析、TTS 容灾、定格补帧、-14 LUFS 标准化）
 ├── ui/                     # 极简 Web 控制台服务端 (server.py) 与前端单页应用 (static/)
-├── channels/               # 多通道支持（Web 控制台、微信 iLink 协议长轮询等）
+├── channels/               # 多通道支持（Web 控制台、微信 iLink 协议长轮询与 C2C 媒体收发等）
 ├── vault/                  # 本机安全金库：Windows DPAPI 硬件密钥隔离与审计
 ├── memory/                 # 记忆管理与持久化蒸馏流水线
 ├── prompts/                # 系统级 Prompt、Tool Calling 协议模板
@@ -367,6 +368,31 @@ openmuse-win/
 - **L3 级（高危破坏）**：系统底层命令执行（`shell_exec`）、重要文件覆盖、破坏性指令，**底层强制挂起并向人类操作者请求单次许可（Approval）**，超时未获授权自动拒绝。
 
 ---
+
+---
+
+## 🚀 最新同步更新：2026-12-18（分支 `20261218_1941`）
+
+本次更新将私有开发仓库的最新稳定代码完成全量脱敏与安全审计后，同步至开放仓库日期分支 `20261218_1941`：
+
+- **同步范围与安全脱敏**：
+  - 共同步 **290 个**纯净源码、前端与测试文件（新增/更新 `agent/`、`channels/`、`tools/`、`ui/`、`vault/`、`memory/`、`prompts/`、`video_pipeline/`、`tests/` 等）。
+  - 严格执行脱敏规范：移除历史追踪的 `config.yaml`（仅保留 `config.example.yaml`），剔除 `vault/.integrity_key`、`vault/*.bin`、`docs/`、`recordings/`、`downloads/`、`data/` 等全部私有与运行时文件；全库敏感特征正则扫描 **0 泄露**。
+- **核心新增能力与架构升级（自 `v1.0.0` 起）**：
+  1. **智能视频剪辑与 AI 导演子系统（`video_pipeline/` & `tools/video_tools.py`）**：
+     - 独立的多模态视觉模型与 TTS 语音合成配置（与主对话大脑物理隔离），支持多级备用模型链式降级容灾与 Vault 硬件加密存储；
+     - 严格执行 1.0x 原速 + 末帧定格克隆补帧（`tpad=stop_mode=clone`）、OpenCV 静止画面剔除与 `-14.0 LUFS` 广播级响度标准化；
+     - 在 Web 设置页新增独立可视化配置中心与连通性/试听测试接口。
+  2. **微信 iLink 远程通道全面升级（`channels/weixin.py`）**：
+     - 支持多模态图片双向收发与官方 44 字符 Hex-Base64 AES 密钥协议对齐；
+     - 支持人工接管（Takeover）微信推送、手机扫码后自动解除接管闭环、任务中途对话/知识注入与临期二维码自动续期。
+  3. **后果导向分级审批与步数水位治理（`agent/approval.py`, `agent/risk.py`, `agent/orchestrator.py`）**：
+     - 落地工作区同类免批与 L3 同目标 5 分钟批次合并（`pip` 与非测试模块严格隔离）；
+     - 软上限续杯引入主线新信息守卫与第 2 次重复失败换路提醒；支持离线开机后定时任务静默补跑。
+  4. **桌面协同、多云路由与热计算强化（`tools/`, `agent/llm.py`, `ui/`）**：
+     - 新增全屏流光边框与桌面控制胶囊横幅、自适应分屏排版、多云同名模型三字段原子隔离、L1 内存热缓存与 300s TLS 连接保活。
+- **验证结果**：
+  - 核心新特性与回归测试（`tests/test_video_pipeline.py`、`tests/test_consequence_based_approval.py`、`tests/test_weixin_media.py`）**21 passed in 7.95s**。
 
 ---
 
